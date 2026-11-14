@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>80分升级 - V10 · 原版布局 · 自主亮主修正版</title>
+    <title>80分升级 - V12 · 原版布局 · 横屏手牌修正版</title>
     <style>
         :root { --bg: #0d3b1b; --gold: #f39c12; --panel: rgba(0, 0, 0, 0.8); }
         body, html { margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: var(--bg); font-family: "Microsoft YaHei", sans-serif; color: white; }
@@ -79,6 +79,35 @@
         .reveal-card.red {color:#c22;}
         #trick-readback {position:fixed;left:50%;top:30%;transform:translateX(-50%);width:min(520px,70vw);max-height:38dvh;overflow:auto;z-index:190;background:#102f22f5;border:1px solid #8ead8c;border-radius:10px;padding:8px 12px;box-sizing:border-box;font-size:16px;}
         #trick-readback p {margin:6px 0;line-height:1.5;overflow-wrap:anywhere;}
+
+        /* V12: only the hand strip changes; the table and action controls keep their layout. */
+        #hand-area {
+            position:fixed;left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));
+            bottom:max(20px,env(safe-area-inset-bottom));height:144px;z-index:100;
+            pointer-events:none;
+        }
+        #hand-viewport {
+            width:100%;height:100%;overflow-x:auto;overflow-y:hidden;pointer-events:auto;
+            touch-action:pan-x pinch-zoom;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;
+            scrollbar-width:none;scroll-padding-inline:10px;
+        }
+        #hand-viewport::-webkit-scrollbar {display:none;}
+        #hand-container {
+            position:relative;left:auto;bottom:auto;transform:none;max-width:none;
+            width:max-content;min-width:100%;box-sizing:border-box;padding:34px 10px 0;
+            justify-content:flex-start;
+        }
+        /* Auto margins center short hands but never create unreachable negative overflow. */
+        #hand-container::before,#hand-container::after {content:'';margin-inline:auto;}
+        #hand-container .card {touch-action:pan-x pinch-zoom;}
+        #hand-container .card.selected {border-width:1px;outline:1px solid var(--gold);}
+        #hand-scroll-hint {
+            position:absolute;top:1px;left:50%;transform:translateX(-50%);z-index:160;
+            max-width:90%;white-space:nowrap;font-size:12px;line-height:20px;padding:0 8px;
+            border-radius:10px;background:#09271ce6;color:#f8e2a0;pointer-events:none;
+        }
+        #hand-scroll-hint[hidden] {display:none;}
+        @media (hover:none) {#hand-container .card:hover {transform:none;}}
     </style>
 </head>
 <body>
@@ -104,7 +133,12 @@
     <div id="slot-3" class="slot s-3"></div>
 </div>
 
-<div id="hand-container"></div>
+<div id="hand-area">
+    <div id="hand-viewport" tabindex="0" role="region" aria-label="自己的手牌，可以左右滑动查看两端">
+        <div id="hand-container"></div>
+    </div>
+    <div id="hand-scroll-hint" hidden>左右滑动查看手牌</div>
+</div>
 
 <div id="controls">
     <button id="btn-call" onclick="game.playerCallTrump()">抢亮主</button>
@@ -115,7 +149,7 @@
 
 <button id="review-open" onclick="game.recorder.open()">📝 复盘／标记问题</button>
 <section id="review-panel" hidden role="dialog" aria-label="复盘与问题记录">
-    <div style="display:flex;align-items:center;justify-content:space-between"><b>复盘与问题记录 · V10</b><button onclick="game.recorder.close()" aria-label="关闭复盘面板">关闭</button></div>
+    <div style="display:flex;align-items:center;justify-content:space-between"><b>复盘与问题记录 · V12</b><button onclick="game.recorder.close()" aria-label="关闭复盘面板">关闭</button></div>
     <div id="review-status"></div>
     <div>游戏自动记下每一手牌。疑似失误先留待复核，不会自动修改策略。记录留在当前浏览器，不会自动上传。</div>
     <label for="review-round">选择已保留的牌局</label>
@@ -267,7 +301,7 @@ class GameRecorder {
         const g=this.game;
         if(g.phase!=='PLAYING') return null;
         let id;do {id=`${Date.now().toString(36)}-${++this.idCounter}`;}while(this.db.rounds.some(r=>r.id===id));
-        this.active={id,engineVersion:'V10',startedAt:new Date().toISOString(),status:'playing',
+        this.active={id,engineVersion:'V12',startedAt:new Date().toISOString(),status:'playing',
             rules:{trumpSuit:g.trumpSuit,currentRank:g.currentRank,dealer:g.dealer,teamRanks:[...g.teamRanks],
                 aiSettings:this.clone(g.aiSettings),target:80,bottomRule:'单张2倍，对子4倍，连对4的对数次方（沿用本游戏）'},
             initialHands:g.hands.map(h=>this.cards(h)),bottom:this.cards(g.bottomCards),
@@ -394,7 +428,7 @@ class GameRecorder {
             for(const e of r.events) if(e.seat!==0) {e.decision=null;delete e.requestedIds;}
             for(const i of r.issues) {delete i.alternativeIds;}
         }
-        return {schema:'sichuan80-review',schemaVersion:1,engineVersion:'V10',exportedAt:new Date().toISOString(),
+        return {schema:'sichuan80-review',schemaVersion:1,engineVersion:'V12',exportedAt:new Date().toISOString(),
             notes:['疑似失误与人工标记都需要复核，不等于最佳策略结论。','已结束/已中断牌局含全部初始牌与出牌过程，供离线复现；出牌AI不读取这些记录。','进行中的牌局隐藏其他三家的初始牌、未知底牌及机器人未出候选。'],
             retention:{maxRounds:20,pruned:this.db.pruned||0},rounds};
     }
@@ -942,11 +976,10 @@ class TractorEngine {
             + topTrumpCount * 1.2
             + trumpPairCount * 1.5
             + trumpTractorCount * 2.5;
-        let defenseLevel = defenseScore >= 20 ? 'strong' : (defenseScore >= 13 ? 'medium' : 'weak');
+        let defenseLevel = trumps.length>=10 && highTrumpCount>=4 && topTrumpCount>=2 && defenseScore>=24 ? 'strong' : (trumps.length>=7 && highTrumpCount>=2 && defenseScore>=15 ? 'medium' : 'weak');
 
-        // 底分风险永远为正：牌越弱，越不允许埋分。
-        // Phase 2.8 以前“强主时给分牌负成本”的做法会鼓励埋10/K，是本次BUG根源之一。
-        let pointRiskFactor = defenseLevel === 'strong' ? 45 : (defenseLevel === 'medium' ? 80 : 125);
+        // 强牌允许用适量底分换断门；仍保护实际控牌资源，并检查埋完后的牌。
+        let pointRiskFactor = defenseLevel === 'strong' ? -8 : (defenseLevel === 'medium' ? 18 : 100);
 
         let suitCounts = {0:0,1:0,2:0,3:0};
         pHand.filter(c=>!c.isTrump).forEach(c=>suitCounts[c.suit]++);
@@ -959,10 +992,10 @@ class TractorEngine {
             if (c.rankIdx >= 13) cost += 2200;               // 大小王
             if (c.rankIdx === this.currentRank) cost += 1600; // 级牌
 
-            // 副牌控制牌保护：A最强，K/Q也具有明显控牌价值。
+            // A优先保留；无A支撑的孤K不等同于已坐大的控制牌。
             if (!c.isTrump) {
                 if (c.rankIdx === 12) cost += 1350; // A
-                else if (c.rankIdx === 11) cost += 720; // K
+                else if (c.rankIdx === 11) cost += pHand.some(a=>!a.isTrump&&a.suit===c.suit&&a.rankIdx===12)?720:120; // K
                 else if (c.rankIdx === 10) cost += 300; // Q
 
                 // 长套是后续跑牌资产。
@@ -977,7 +1010,7 @@ class TractorEngine {
                 }
             }
 
-            // 任何5/10/K进入底牌都增加被抠底风险；主越弱，惩罚越重。
+            // 强主允许埋闲散分牌换断门；中弱主逐步提高底分代价。
             if (c.score > 0) cost += c.score * pointRiskFactor;
 
             // 同档位优先埋小牌。
@@ -994,9 +1027,8 @@ class TractorEngine {
                 // 普通对子本身就是牌型资产。
                 cost += 360;
 
-                // 10对/K对等“带分对子”既是大牌又携带20分：极高优先级保护。
-                // ♠10♠10 这类牌正常情况下绝不应该成为机器人主动埋底对象。
-                if (pairPoints > 0) cost += 2200 + pairPoints * 90;
+                // 带分对子按实际控制力保护，不再把所有分对无条件锁死。
+                if (pairPoints > 0) cost += defenseLevel==='weak'?800+pairPoints*35:100;
 
                 // 10及以上的副牌对子具有明显控制力；A/K/Q/J/10逐层保护。
                 if (!c.isTrump && c.rankIdx >= 8) cost += 1250 + (c.rankIdx - 8) * 180;
@@ -1010,22 +1042,35 @@ class TractorEngine {
             return cost;
         };
 
-        // DP：以整组为单位精确选8张。正常情况下对子要么全留、要么整对埋，绝不拆半对。
-        let dp = Array(9).fill(null);
-        dp[0] = {cost:0, cards:[]};
-        for (let group of groups) {
-            let size = group.length;
-            let gCost = groupCost(group);
-            for (let n = 8 - size; n >= 0; n--) {
-                if (!dp[n]) continue;
-                let cand = {cost: dp[n].cost + gCost, cards:[...dp[n].cards, ...group]};
-                if (!dp[n+size] || cand.cost < dp[n+size].cost) dp[n+size] = cand;
+        // 每个张数保留多个整组方案，再比较断门收益和剩余保底能力。
+        // 只看庄家自己的33张牌，不读取同伴或对手暗牌。
+        let beam=Array.from({length:9},()=>[]);beam[0]=[{cost:0,cards:[]}];
+        const evaluate=entry=>{
+            const ids=new Set(entry.cards.map(c=>c.id)), kept=pHand.filter(c=>!ids.has(c.id));
+            const main=kept.filter(c=>c.isTrump), pts=entry.cards.reduce((n,c)=>n+c.score,0);
+            let value=entry.cost;
+            for(let suit=0;suit<4;suit++) {
+                if(!suitCounts[suit])continue;
+                const rest=kept.filter(c=>!c.isTrump&&c.suit===suit);
+                if(!rest.length)value-=defenseLevel==='strong'?650:defenseLevel==='medium'?320:100;
+                else if(rest.length===1 && rest[0].rankIdx!==12)value+=defenseLevel==='strong'?100:30;
+            }
+            const retainedStrong=main.length>=10&&main.filter(c=>c.weight>=700).length>=4&&main.filter(c=>c.weight>=900).length>=2;
+            if(defenseLevel==='strong'&&!retainedStrong)value+=3000;
+            // 底分越集中，抠底乘倍后的损失越大，不能因为“强”而无限埋分。
+            const limit=defenseLevel==='strong'?35:defenseLevel==='medium'?15:0;
+            value+=Math.max(0,pts-limit)**2*(defenseLevel==='strong'?3:6);
+            return value;
+        };
+        for(const group of groups) {
+            for(let n=8-group.length;n>=0;n--) {
+                const additions=beam[n].map(e=>({cost:e.cost+groupCost(group),cards:[...e.cards,...group]}));
+                beam[n+group.length].push(...additions);
+                beam[n+group.length].sort((a,b)=>evaluate(a)-evaluate(b));
+                beam[n+group.length]=beam[n+group.length].slice(0,48);
             }
         }
-
-        let result = dp[8]
-            ? dp[8].cards
-            : [...pHand].sort((a,b)=>cardCost(a)-cardCost(b)).slice(0,8);
+        const result=beam[8].length?beam[8].sort((a,b)=>evaluate(a)-evaluate(b))[0].cards:[...pHand].sort((a,b)=>cardCost(a)-cardCost(b)).slice(0,8);
 
         let bottomPoints = result.reduce((s,c)=>s+c.score,0);
         this.lastBottomAnalysis = {
@@ -1034,6 +1079,8 @@ class TractorEngine {
             trumpCount: trumps.length,
             highTrumpCount,
             bottomPoints,
+            voidSuits:[0,1,2,3].filter(s=>suitCounts[s]>0&&!pHand.some(c=>!result.includes(c)&&!c.isTrump&&c.suit===s)),
+            policy:'按剩余主力、整组结构、断门收益及底分集中风险比较；强主允许埋无用分牌',
             buried: result.map(c=>c.getLabel())
         };
         return result;
@@ -2462,7 +2509,7 @@ class TractorEngine {
         choices.sort((a,b)=>(a.sim.secure?0:1)-(b.sim.secure?0:1) || a.sim.risk-b.sim.risk || a.cost-b.cost);
         const b=choices[0];
         if(!b) return null;
-        return {cards:b.cards,kind:'V10 对家分牌护航',score:100*(1-b.sim.risk)-b.cost,
+        return {cards:b.cards,kind:'V12 对家分牌护航',score:100*(1-b.sim.risk)-b.cost,
             reasons:[`我方暂时领先，但桌面${ctx.tablePoints}分仍可能被后手抢走`,b.sim.secure?'以最低代价封住后手':'降低后手压过或反毙风险，不把未知断门当作安全']};
     }
 
@@ -2483,7 +2530,7 @@ class TractorEngine {
         const breaks=this.getPairs(this.hands[pidx].filter(c=>c.isTrump)).some(p=>p.filter(c=>b.cards.includes(c)).length===1);
         const expensive=breaks || b.cards.some(c=>c.rankIdx>=13);
         if(!last && table===0 && expensive && !followup && candidates.some(x=>this.phase3SimulateCandidate(pidx,x.cards).winner!==pidx)) return null;
-        return {cards:b.cards,kind:'V10 断门毙牌抢权',score:b.value,
+        return {cards:b.cards,kind:'V12 断门毙牌抢权',score:b.value,
             reasons:[last?'最后一墩，优先保底或抠底':'敌方领先且我已断门，优先毙回牌权',b.sim.secure?'最低充分主牌可封口':'兼顾反毙风险、分数与主牌成本']};
     }
 
@@ -2574,7 +2621,7 @@ class TractorEngine {
         }
         let scored=candidates.map(x=>({...x,...this.phase3ScoreFollowCandidate(pidx,x.cards)})).sort((a,b)=>b.score-a.score);
         let best=scored[0];
-        return {cards:best.cards,kind:'V10 合法跟牌与牌权风险评估',score:best.score,reasons:best.reasons,
+        return {cards:best.cards,kind:'V12 合法跟牌与牌权风险评估',score:best.score,reasons:best.reasons,
             top:scored.slice(0,5).map(x=>({cards:x.cards,score:x.score,tag:x.tag}))};
     }
 
@@ -2666,6 +2713,10 @@ class TractorEngine {
         const ready=candidates.filter(x=>!x.cards[0].isTrump && this.phase4LeadControl(pidx,x.cards).higher===0 && this.phase4LeadControl(pidx,x.cards).chance>=0.73);
         const enemyHasTrump=[(pidx+1)%4,(pidx+3)%4].some(o=>this.phase3SeatMayHaveTrump(o,pidx));
         const reserve=this.getBottomCutReservePair(pidx,ps);
+        const mainBounds=this.phase5SuitBounds(pidx);
+        const enemyMainUpper=Math.max(0,...mainBounds.seats.filter(b=>b.seat%2!==pidx%2).map(b=>b.hi[4]));
+        const mateMain=mainBounds.seats.find(b=>b.seat===partner);
+        const weakOffSuits=[0,1,2,3].filter(s=>off.some(c=>c.suit===s)&&!ready.some(x=>x.cards[0].suit===s));
         let scored=candidates.map(x=>{
             const cards=x.cards, c=cards[0], control=this.phase4LeadControl(pidx,cards);
             const points=cards.reduce((n,c)=>n+c.score,0), pairs=this.getPairs(cards);
@@ -2676,7 +2727,7 @@ class TractorEngine {
             if(c.isTrump) {
                 const ownStrength=trumps.filter(c=>c.weight>=700).length;
                 const enemies=[(pidx+1)%4,(pidx+3)%4].filter(o=>this.phase3SeatMayHaveTrump(o,pidx));
-                const enemyUpper=Math.max(0,...enemies.map(o=>Math.min(this.hands[o].length,ps.unknownTrump)));
+                const enemyUpper=enemyMainUpper;
                 const strong=trumps.length>=8 && ownStrength>=3 && control.chance>=0.7;
                 const canFinishDraw=enemyHasTrump && control.higher===0 && enemyUpper<=cards.length;
                 const payoff=cashout.controlledCount>=3 || cashout.exclusiveSuits.length>0;
@@ -2702,6 +2753,18 @@ class TractorEngine {
                 if(cards.length===1&&c.rankIdx>=13&&trumps.length>3&&!canFinishDraw&&left.some(k=>k.isTrump&&k.weight>=700)&&partnerGaveNoPoints) {
                     score-=18;reasons.push('对家上一主牌墩未给分是弱信号，暂留王接手；不能据此断言对家无分牌');
                 }
+                const remainingMain=left.filter(k=>k.isTrump);
+                const reserveNeed=weakOffSuits.length+(dealerTeam?1:0);
+                if(off.length && !canFinishDraw && remainingMain.length<reserveNeed) {
+                    score-=85+(reserveNeed-remainingMain.length)*18;
+                    reasons.push(`还有${weakOffSuits.length}门未控制副牌，出后仅剩${remainingMain.length}张主，避免钓光接手／保底资源`);
+                }
+                if(off.length && !canFinishDraw && enemyUpper>remainingMain.length && control.higher>0) {
+                    score-=40;reasons.push('敌方主牌上界超过自己的剩余主牌且仍有更大主，不能假定能持续清主');
+                }
+                if(off.length && !canFinishDraw && mateMain && mateMain.lo[4]>enemyUpper) {
+                    score-=40;reasons.push('公开余量表明队友主牌更多，继续钓主主要消耗队友，优先处理副牌');
+                }
                 score-=this.phase3CardOpportunityCost(pidx,cards)*0.25;
             } else {
                 const suitCount=off.filter(k=>k.suit===c.suit).length;
@@ -2721,6 +2784,11 @@ class TractorEngine {
                     score+=knownRuff?0:9;reasons.push('对家已断此门，存在主牌接手通道（不保证）');
                 }
                 if(points && control.higher>0 && control.chance<0.7) score-=points*1.2;
+                if(pairs.length && control.chance>=0.78 && !knownRuff && control.ruffRisk<0.15) {
+                    score+=24+pairs.length*6+(dealerTeam?10:0);
+                    reasons.push(control.higher?'大对子仍有更大对子可能，是争取控权的有限风险选择，并非必胜':'公开记牌已排除敌方更大对子，趁窗口整组兑现');
+                }
+
             }
             // 结构受损只算真正拆掉的半对；整对兑现不等于拆对。
             for(const p of this.getPairs(hand)) if(p.filter(k=>cards.includes(k)).length===1) {
@@ -2748,7 +2816,7 @@ class TractorEngine {
         if(protectedPool.length) scored=protectedPool;
         // 副牌强姊妹对优先；主姊妹对须先权衡副牌兑现窗口及清主收益。
         const sistersPool=scored.filter(x=>!x.cards[0].isTrump && x.safety.sisters && x.control.chance>=0.68 && !x.safety.knownRuff);
-        if(sistersPool.length) scored=sistersPool;
+        // 连对使用评分优先，不硬性排除更安全、能先收分的其他方案。
         scored.sort((a,b)=>b.score-a.score);
         const best=scored[0];
         if(best) {
@@ -2756,7 +2824,7 @@ class TractorEngine {
             if(avoidedPoints) best.reasons.push('已排除无保护分牌：外面的大牌/匹配主牌未排除时不主动送分');
             if(!protectedPool.length) best.reasons.push('仅余风险分牌可出，按损失与牌权选择，无法保证保住全部分');
         }
-        return best?{cards:best.cards,kind:'V10 首发：副牌窗口、结构保留与断门推理',score:best.score,reasons:best.reasons,
+        return best?{cards:best.cards,kind:'V12 首发：副牌窗口、结构保留与断门推理',score:best.score,reasons:best.reasons,
             top:scored.slice(0,5).map(x=>({cards:x.cards,score:x.score,tag:x.tag}))}:null;
     }
 
@@ -2824,8 +2892,9 @@ class TractorEngine {
         const points=cards.reduce((n,c)=>n+c.score,0), c=cards[0];
         const sisters=this.isPureTractor(cards);
         const knownRuff=!c.isTrump && [(pidx+1)%4,(pidx+3)%4].some(o=>this.voidMap[o][c.suit]&&this.phase4SeatCanSupply(o,pidx,cards,4));
-        // 完整且有较强控制力的连对具备结构保护；单K、单10和裸分对不能靠“估计胜率”放行。
-        const structureProtected=sisters && control.chance>=0.68 && !knownRuff;
+        // 连对与高控制概率的大对子可承担有限控权风险；孤K/10仍不得裸送。
+        const strongPair=cards.length===2 && this.getPairs(cards).length===1 && !c.isTrump && c.rankIdx>=10 && control.higher<=1 && control.chance>=0.82 && control.ruffRisk<0.08;
+        const structureProtected=(sisters && control.chance>=0.68 || strongPair) && !knownRuff;
         const unsafePoint=points>0 && (knownRuff || (control.higher>0 && !structureProtected));
         return {unsafePoint,sisters,knownRuff,structureProtected};
     }
@@ -3886,6 +3955,7 @@ class TractorEngine {
     }
 
     async aiTurn() {
+        const epoch=this.dealEpoch, scheduledSeat=this.turn;
         if (this.phase !== 'PLAYING' || ![1,2,3].includes(this.turn)) return;
         try {
             let pidx = this.turn, hand = this.hands[pidx], first = this.played[this.firstPlayerOfRound];
@@ -3903,6 +3973,7 @@ class TractorEngine {
                         publicSummary:'V5：按逐人逐门出牌、断门、对子/连对缺失及余牌上下界推理；无保护分牌禁出，完整姊妹对优先。'
                     });
                     await new Promise(r => setTimeout(r, 650));
+                    if(epoch!==this.dealEpoch||this.phase!=='PLAYING'||this.turn!==scheduledSeat)return;
                     this.executePlay(pidx, p3.cards);
                     return;
                 }
@@ -4670,11 +4741,13 @@ class TractorEngine {
             }
 
             await new Promise(r => setTimeout(r, 750));
+            if(epoch!==this.dealEpoch||this.phase!=='PLAYING'||this.turn!==scheduledSeat)return;
             this.executePlay(pidx, toPlay);
         } catch(e) {
             console.log("AI Fallback triggered", e);
             this.recorder.safe(()=>this.recorder.engineError(this.turn,e));
             // Phase 3：异常兜底也必须合法，禁止直接 slice 手牌造成错花色/漏对子/漏拖拉机。
+            if(epoch!==this.dealEpoch||this.phase!=='PLAYING'||this.turn!==scheduledSeat||![1,2,3].includes(this.turn))return;
             let seat=this.turn;
             let legal=this.phase3LowestCostLegalMove(seat);
             if (legal && legal.length) this.executePlay(seat, legal);
@@ -5049,6 +5122,9 @@ class TractorEngine {
 
     renderHand(isSortAnim) {
         const c = document.getElementById('hand-container');
+        const viewport=document.getElementById('hand-viewport');
+        const previousScroll=viewport.scrollLeft;
+        const selectedIds=new Set(this.getSelected().map(card=>card.id));
         c.innerHTML = '';
         let lastSuit = -1;
         let lastIsTrump = false;
@@ -5066,17 +5142,62 @@ class TractorEngine {
             lastIsTrump = card.isTrump;
             lastSuit = card.suit;
 
-            div.style.marginLeft = i === 0 ? '0' : `-${48 - extraMargin}px`; 
+            div.style.marginLeft = i === 0 ? '0' : `-${48 - extraMargin}px`;
+            if(selectedIds.has(card.id))div.classList.add('selected');
+            div.dataset.cardId=String(card.id);div.tabIndex=0;
+            div.setAttribute('role','button');div.setAttribute('aria-label',card.getLabel());
+            div.setAttribute('aria-pressed',String(selectedIds.has(card.id))); 
             
             if (isSortAnim) {
-                div.style.transform = `translateY(-50px) rotate(${Math.random()*10-5}deg)`;
+                div.style.transform = `translateY(-16px) rotate(${Math.random()*10-5}deg)`;
                 setTimeout(() => div.style.transform = '', i * 20);
             }
             div.innerHTML = `<span style="font-size:16px;font-weight:bold;">${card.getLabel().slice(0,1)}</span><span style="font-size:22px;margin-top:4px;">${card.getLabel().slice(1)}</span>`;
-            div.onclick = () => { if(this.phase === 'PLAYING' && this.turn === 0) div.classList.toggle('selected'); else if(this.phase === 'BURYING' || this.phase === 'DEALING') div.classList.toggle('selected'); };
+            div.onclick = () => {
+                if(Date.now()<(this.handDragUntil||0))return;
+                if((this.phase==='PLAYING'&&this.turn===0)||this.phase==='BURYING'||this.phase==='DEALING') {
+                    div.classList.toggle('selected');
+                    div.setAttribute('aria-pressed',String(div.classList.contains('selected')));
+                }
+            };
+            div.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();div.onclick();}};
             div.cardData = card;
             c.appendChild(div);
         });
+        viewport.scrollLeft=previousScroll;
+        this.updateHandScrollHint();
+    }
+
+    updateHandScrollHint() {
+        const view=document.getElementById('hand-viewport'),hint=document.getElementById('hand-scroll-hint');
+        const max=Math.max(0,view.scrollWidth-view.clientWidth);
+        hint.hidden=max<=2;
+        hint.textContent=view.scrollLeft<=2?'向左滑动 · 查看右侧手牌':view.scrollLeft>=max-2?'向右滑动 · 查看左侧手牌':'左右滑动 · 查看两端手牌';
+    }
+
+    setupHandViewport() {
+        const view=document.getElementById('hand-viewport');
+        let start=null,dragged=false;
+        const markDrag=()=>{dragged=true;this.handDragUntil=Date.now()+400;};
+        view.addEventListener('pointerdown',e=>{start={x:e.clientX,y:e.clientY};dragged=false;},{passive:true});
+        view.addEventListener('pointermove',e=>{
+            if(start&&Math.hypot(e.clientX-start.x,e.clientY-start.y)>8)markDrag();
+        },{passive:true});
+        view.addEventListener('pointerup',()=>{if(dragged)markDrag();start=null;},{passive:true});
+        view.addEventListener('pointercancel',()=>{markDrag();start=null;},{passive:true});
+        // Also suppress clicks during native momentum scrolling on touch devices.
+        view.addEventListener('scroll',()=>{
+            if(dragged)this.handDragUntil=Date.now()+400;
+            this.updateHandScrollHint();
+        },{passive:true});
+        window.addEventListener('resize',()=>this.updateHandScrollHint(),{passive:true});
+        if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>this.updateHandScrollHint(),{passive:true});
+        if(typeof ResizeObserver!=='undefined') {
+            this.handResizeObserver=new ResizeObserver(()=>this.updateHandScrollHint());
+            this.handResizeObserver.observe(view);
+            this.handResizeObserver.observe(document.getElementById('hand-container'));
+        }
+        this.updateHandScrollHint();
     }
 
     renderTable() {
@@ -5144,7 +5265,7 @@ class TractorEngine {
 }
 
 let game;
-window.onload = () => { game = new TractorEngine(); game.updateUI(); game.recorder.renderStatus(); };
+window.onload = () => { game = new TractorEngine(); game.setupHandViewport(); game.updateUI(); game.recorder.renderStatus(); };
 window.addEventListener('pagehide',()=>{if(game) game.recorder.safe(()=>game.recorder.persist());});
 document.addEventListener('visibilitychange',()=>{if(document.hidden && game) game.recorder.safe(()=>game.recorder.persist());});
 </script>
