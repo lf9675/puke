@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>80分升级 - V12 · 原版布局 · 横屏手牌修正版</title>
+    <title>80分升级 - V17 · 原版布局 · 推演机器人版</title>
     <style>
         :root { --bg: #0d3b1b; --gold: #f39c12; --panel: rgba(0, 0, 0, 0.8); }
         body, html { margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: var(--bg); font-family: "Microsoft YaHei", sans-serif; color: white; }
@@ -149,7 +149,7 @@
 
 <button id="review-open" onclick="game.recorder.open()">📝 复盘／标记问题</button>
 <section id="review-panel" hidden role="dialog" aria-label="复盘与问题记录">
-    <div style="display:flex;align-items:center;justify-content:space-between"><b>复盘与问题记录 · V12</b><button onclick="game.recorder.close()" aria-label="关闭复盘面板">关闭</button></div>
+    <div style="display:flex;align-items:center;justify-content:space-between"><b>复盘与问题记录 · V17</b><button onclick="game.recorder.close()" aria-label="关闭复盘面板">关闭</button></div>
     <div id="review-status"></div>
     <div>游戏自动记下每一手牌。疑似失误先留待复核，不会自动修改策略。记录留在当前浏览器，不会自动上传。</div>
     <label for="review-round">选择已保留的牌局</label>
@@ -301,10 +301,10 @@ class GameRecorder {
         const g=this.game;
         if(g.phase!=='PLAYING') return null;
         let id;do {id=`${Date.now().toString(36)}-${++this.idCounter}`;}while(this.db.rounds.some(r=>r.id===id));
-        this.active={id,engineVersion:'V12',startedAt:new Date().toISOString(),status:'playing',
+        this.active={id,engineVersion:'V17',startedAt:new Date().toISOString(),status:'playing',
             rules:{trumpSuit:g.trumpSuit,currentRank:g.currentRank,dealer:g.dealer,teamRanks:[...g.teamRanks],
                 aiSettings:this.clone(g.aiSettings),target:80,bottomRule:'单张2倍，对子4倍，连对4的对数次方（沿用本游戏）'},
-            initialHands:g.hands.map(h=>this.cards(h)),bottom:this.cards(g.bottomCards),
+            initialHands:g.hands.map(h=>this.cards(h)),bottom:this.cards(g.bottomCards),buryReasons:g.dealer===0?null:(g.lastBuryReasons||null),
             initialScore:g.score,initialDealerScore:g.dealerScore,auction:this.clone(g.auctionHistory||[]),bottomReveal:g.bottomDecision?this.clone(g.bottomDecision):null,events:[],tricks:[],issues:[]};
         this.db.rounds.push(this.active);this.persist();return this.active;
     }
@@ -423,12 +423,12 @@ class GameRecorder {
         for(const r of rounds) if(r.status==='playing') {
             r.redacted=true;
             r.initialHands=r.initialHands.map((h,i)=>i===0?h:{count:h.length,hidden:true});
-            if(r.rules.dealer!==0) r.bottom={count:r.bottom.length,hidden:true};
+            delete r.buryReasons;if(r.rules.dealer!==0) r.bottom={count:r.bottom.length,hidden:true};
             r.events=r.events.filter(e=>e.type==='play'||e.seat===0||e.type==='penalty');
             for(const e of r.events) if(e.seat!==0) {e.decision=null;delete e.requestedIds;}
             for(const i of r.issues) {delete i.alternativeIds;}
         }
-        return {schema:'sichuan80-review',schemaVersion:1,engineVersion:'V12',exportedAt:new Date().toISOString(),
+        return {schema:'sichuan80-review',schemaVersion:1,engineVersion:'V17',exportedAt:new Date().toISOString(),
             notes:['疑似失误与人工标记都需要复核，不等于最佳策略结论。','已结束/已中断牌局含全部初始牌与出牌过程，供离线复现；出牌AI不读取这些记录。','进行中的牌局隐藏其他三家的初始牌、未知底牌及机器人未出候选。'],
             retention:{maxRounds:20,pruned:this.db.pruned||0},rounds};
     }
@@ -486,6 +486,493 @@ class GameRecorder {
         status.textContent=`${this.storageState==='saved'?'自动保存到本浏览器':this.storageState==='pending'?'自动记录中，正在保存':'仅内存记录，请导出'}｜${rounds.length}局｜人工标记${issues.filter(i=>i.source==='user').length}条｜自动待复核${issues.filter(i=>i.source==='automatic').length}条｜规则拒绝${issues.filter(i=>i.source==='rule').length}条`;
         document.getElementById('review-notice').textContent=this.notice||`最多保留20局，优先保留人工标记局，空间不足时轮换旧记录（已轮换${this.db.pruned||0}局）。建议定期导出。`;
     }
+}
+
+// ===================== V13 推演大脑 =====================
+// 思路：不再靠写死的加减分决定出牌，而是像人一样“往后想”：
+//   1) 只用公开信息（自己的牌、已出的牌、谁断了哪门、谁亮过什么牌）随机猜出许多种可能的牌局；
+//   2) 对每一种合法出法，把剩下的牌快速打到底，连抠底一起算分；
+//   3) 选平均结果对本方最有利的出法。钓主、收手、给分、保底都由推演结果决定。
+// 公平性：从不读取其他三家的真实手牌，只读取他们的剩余张数。
+class Brain13 {
+    constructor(game,seat) {
+        this.g=game;this.me=seat;this.team=seat&1;this.dealer=game.dealer;
+        this.dTeam=game.dealer&1;
+        this.grp=new Int8Array(54);this.ord=new Int8Array(54);this.pts=new Int8Array(54);
+        this.byG=[[],[],[],[],[]];
+        const r=game.currentRank,s=game.trumpSuit,W=[];
+        for(let t=0;t<54;t++) {
+            const suit=t>=52?4:Math.floor(t/13),rk=t>=52?t-39:t%13,info=game.getTypeInfo(suit,rk);
+            this.grp[t]=info.isTrump?4:suit;W[t]=info.weight;
+            this.pts[t]=rk===3?5:(rk===8||rk===11)?10:0;this.byG[this.grp[t]].push(t);
+        }
+        for(let k=0;k<5;k++) {
+            const u=[...new Set(this.byG[k].map(t=>W[t]))].sort((a,b)=>a-b);
+            for(const t of this.byG[k])this.ord[t]=u.indexOf(W[t]);
+            this.byG[k].sort((a,b)=>this.ord[a]-this.ord[b]||a-b);
+        }
+        // 对局状态（每次推演复用同一块内存，避免卡顿）
+        this.cnt=new Int8Array(216);this.gl=new Int8Array(20);this.out=new Int8Array(54);
+        this.vd=new Uint8Array(20);this.sz=new Int8Array(4);
+        this.pl=[new Int8Array(25),new Int8Array(25),new Int8Array(25),new Int8Array(25)];this.pn=new Int8Array(4);
+        this.tmp=new Int8Array(54);this.K=[Brain13.K,Brain13.K];
+    }
+    // 快速打法的参数，由数万副牌自我对战调出
+    static K=[1.46,37.21,0.8,6.48,9.84,11.17,-0.01,7.79,0.84,3.3,9,4,1.6,4.51,1.2,3.81,1.07,4.5,5,8.05,7.7,0.5,1.43,10,14,7.98,3.93,3.23,50.15,6,1.63,2.16,4.6,6.86,10.89,7.51,3,26.7,1.29,1.07,14,52,14.08,8,51.12,8,4,10.77,34.37,40,4];
+    // 首发牌理的力度（单位与 utility 相同，1 约等于升一级），由新旧版本对战选定
+    static SENSE={cash:0.45,risk:0.15,void:0.2,pt:0.015,hold:0.6,side:0.35,mate:0.5,fish:0.25};
+    static type(c) {return c.suit===4?39+c.rankIdx:c.suit*13+c.rankIdx;}
+
+    // ---------- 公开信息 ----------
+    observe() {
+        const g=this.g,me=this.me,T=Brain13.type;
+        this.base={cnt:new Int8Array(54),out:new Int8Array(54).fill(2),vd:new Uint8Array(20),np:new Uint8Array(20)};
+        for(const c of g.hands[me])this.base.cnt[T(c)]++;
+        const seen=new Map();for(const c of g.playHistory)seen.set(c.id,c);
+        for(const p of g.played)for(const c of p)seen.set(c.id,c);
+        for(const c of seen.values())this.base.out[T(c)]--;
+        const unk=this.base.out.slice();for(let t=0;t<54;t++)unk[t]-=this.base.cnt[t];
+        this.knownBottom=me===g.dealer?g.bottomCards.map(T):null;
+        if(this.knownBottom)for(const t of this.knownBottom)unk[t]--;
+        for(let s=0;s<4;s++)for(let k=0;k<5;k++) {
+            this.base.vd[s*5+k]=g.voidMap[s][k]?1:0;
+            this.base.np[s*5+k]=g.inferenceState.confirmedNoPair[s][k]?1:0;
+        }
+        this.need=[0,1,2,3].map(s=>s===me?0:g.hands[s].length);
+        this.need.push(this.knownBottom?0:Math.max(0,g.bottomCards.length));
+        // 亮主／反主时摊开过、且还没打出的牌，大家都看见过，直接归给那一家
+        this.fixed=[];const used=new Set();
+        for(const a of g.auctionHistory||[])if(a.seat!==null&&a.seat!==me)for(const c of a.cards||[])
+            if(!seen.has(c.id)&&!used.has(c.id)&&unk[T(c)]>0&&this.need[a.seat]>0&&!g.voidMap[a.seat][this.grp[T(c)]]) {used.add(c.id);unk[T(c)]--;this.fixed.push([a.seat,T(c)]);}
+        this.unk=[];for(let t=0;t<54;t++)for(let n=0;n<unk[t];n++)this.unk.push(t);
+        this.readSignals();
+    }
+    // 读牌：从大家出过的牌里推测“谁更可能还有分／主”，只调整可能性，不当作事实
+    readSignals() {
+        const g=this.g;this.ptBias=[1,1,1,1,1];this.trBias=[1,1,1,1,0.12];
+        if(g.dealer>=0&&g.dealer!==this.me)this.trBias[g.dealer]*=1.25;
+        const last=(g.auctionHistory||[]).filter(a=>a.seat!==null).pop();
+        if(last&&last.seat!==this.me&&g.trumpSuit<4)this.trBias[last.seat]*=1.35;
+        for(const t of g.trickHistory||[])for(let s=0;s<4;s++) {
+            if(s===this.me||s===t.leader)continue;
+            const own=(t.plays[s]||[]).reduce((n,c)=>n+c.score,0);
+            // 自己人大却不给分，多半手里这门没分
+            if(t.winner!==s&&t.winner%2===s%2&&own===0&&(t.leader+3)%4===s)this.ptBias[s]*=0.88;
+        }
+    }
+    sampleWorld() {
+        const n=this.unk.length,B=this.base,grp=this.grp;
+        for(let tr=0;tr<40;tr++) {
+            const strict=tr<30,cap=this.need.slice(),w=new Int8Array(54*5);let ok=true;
+            for(const [s,t] of this.fixed){w[s*54+t]++;cap[s]--;}
+            // 可去处最少的牌先分
+            const order=this.unk.map(t=>{let c=cap[4]>0?1:0;for(let s=0;s<4;s++)if(s!==this.me&&!B.vd[s*5+grp[t]])c++;return [c+Math.random(),t];}).sort((a,b)=>a[0]-b[0]);
+            for(let i=0;i<n&&ok;i++) {
+                const t=order[i][1],k=grp[t];let tot=0;const p=[0,0,0,0,0];
+                for(let s=0;s<5;s++) {
+                    if(cap[s]<=0||s===this.me)continue;
+                    if(s<4&&(B.vd[s*5+k]||(strict&&B.np[s*5+k]&&w[s*54+t]>0)))continue;
+                    let v=cap[s];if(k===4)v*=this.trBias[s];if(this.pts[t])v*=s===4?0.5:this.ptBias[s];
+                    if(s===4&&k<4&&this.ord[t]===this.byG[k].length-1)v*=0.15;
+                    p[s]=v;tot+=v;
+                }
+                if(tot<=0){ok=false;break;}
+                let x=Math.random()*tot,s=0;for(;s<5;s++){x-=p[s];if(p[s]>0&&x<=0)break;}
+                if(s>4){s=4;while(p[s]<=0)s--;}
+                w[s*54+t]++;cap[s]--;
+            }
+            if(ok)return w;
+        }
+        // 约束互相矛盾时（极少见）只保证张数正确
+        const w=new Int8Array(270),cap=this.need.slice(),a=this.unk.slice();
+        for(const [s,t] of this.fixed){w[s*54+t]++;cap[s]--;}
+        for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}
+        let s=0;for(const t of a){while(s<5&&cap[s]<=0)s++;if(s>4)break;w[s*54+t]++;cap[s]--;}
+        return w;
+    }
+
+    // ---------- 快速对局 ----------
+    struct(cards,n) {
+        const k=this.grp[cards[0]];if(n===1)return {g:k,n,P:0,T:0};
+        const tmp=this.tmp;let P=0;const os=[];
+        for(let i=0;i<n;i++)if(++tmp[cards[i]]===2){P++;os.push(this.ord[cards[i]]);}
+        for(let i=0;i<n;i++)tmp[cards[i]]=0;
+        let T=0;if(P>1){os.sort((a,b)=>a-b);let run=1;for(let i=1;i<os.length;i++){if(os[i]===os[i-1]+1)run++;else if(os[i]!==os[i-1])run=1;if(run>T)T=run;}if(T<2)T=0;}
+        return {g:k,n,P,T};
+    }
+    value(cards,n,L) {
+        const k=this.grp[cards[0]];if(k!==L.g&&k!==4)return -1;
+        for(let i=1;i<n;i++)if(this.grp[cards[i]]!==k)return -1;
+        const add=k===4&&L.g!==4?100:0;
+        if(!L.P){let m=0;for(let i=0;i<n;i++)if(this.ord[cards[i]]>m)m=this.ord[cards[i]];return m+add;}
+        const tmp=this.tmp;let P=0,hi=-1,mask=0;
+        for(let i=0;i<n;i++)if(++tmp[cards[i]]===2){P++;const o=this.ord[cards[i]];mask|=1<<o;if(o>hi)hi=o;}
+        for(let i=0;i<n;i++)tmp[cards[i]]=0;
+        if(P<L.P)return -1;if(!L.T)return hi+add;
+        const m=(1<<L.T)-1;for(let o=hi-L.T+1;o>=0;o--)if(((mask>>o)&m)===m)return o+L.T-1+add;
+        return -1;
+    }
+    put(s,t) {this.pl[s][this.pn[s]++]=t;this.cnt[s*54+t]--;this.gl[s*5+this.grp[t]]--;this.sz[s]--;this.out[t]--;}
+    // 对 s 来说，t 之上是否已没有别人可能握着的更大牌
+    boss(s,t,pair) {
+        const L=this.byG[this.grp[t]],o=this.ord[t];
+        for(let i=L.length-1;i>=0&&this.ord[L[i]]>o;i--)if(this.out[L[i]]-this.cnt[s*54+L[i]]>=(pair?2:1))return false;
+        return true;
+    }
+    discard(s,k,feed) {const K=this.K[s&1]; // 垫一张：k>=0 限定该门
+        let best=-1,bc=1e9;const c0=s*54;
+        const lo=k>=0?k:0,hi=k>=0?k:4;
+        for(let q=lo;q<=hi;q++) {
+            if(!this.gl[s*5+q])continue;const L=this.byG[q],len=this.gl[s*5+q];
+            for(let i=0;i<L.length;i++) {
+                const t=L[i],c=this.cnt[c0+t];if(!c)continue;
+                let v=this.ord[t]*(q===4?K[0]:1)+(q===4?(k===4?0:K[1]):len*K[2])+(c===2?K[3]:0);
+                if(this.pts[t])v+=feed?-K[4]-this.pts[t]*2.2:K[5]+this.pts[t]*K[6];
+                if(q<4&&this.ord[t]>=L.length-2&&!this.pts[t])v+=K[7];
+                if(v<bc){bc=v;best=t;}
+            }
+        }
+        this.put(s,best);
+    }
+    follow(s,L,win,val,tp,pend) {const K=this.K[s&1];
+        const c0=s*54,have=this.gl[s*5+L.g],n=L.n,mate=win>=0&&(win&1)===(s&1);
+        // 当前最大是否基本稳
+        let safe=pend===0;
+        if(!safe&&mate) {
+            const tr=val>=100,o=tr?val-100:val,LL=this.byG[tr?4:L.g];let b=true;
+            for(let i=LL.length-1;i>=0&&this.ord[LL[i]]>o;i--)if(this.out[LL[i]]-this.cnt[c0+LL[i]]>=(L.P?2:1)){b=false;break;}
+            const e1=(s+1)&3,e2=(s+3)&3;
+            const ruff=!tr&&L.g!==4&&((this.pn[e1]===0&&this.vd[e1*5+L.g]&&!this.vd[e1*5+4])||(this.pn[e2]===0&&this.vd[e2*5+L.g]&&!this.vd[e2*5+4]));
+            safe=b&&!ruff||tr&&L.g!==4&&(tp<10||o>8);
+        }
+        if(have>=n&&have>0) {
+            if(n===1) {
+                const LL=this.byG[L.g];let pick=-1;
+                if(!(mate&&safe)) {
+                    // 找能压过的：最后手优先用分牌收，其次最小够用；还有后手则用真正的大牌
+                    let bc=1e9;
+                    for(let i=0;i<LL.length;i++) {
+                        const t=LL[i],c=this.cnt[c0+t];if(!c||this.ord[t]<=val)continue;
+                        const o=this.ord[t],isB=this.boss(s,t,false),top=L.g===4&&o>=LL.length-6;
+                        let cost=o*K[8]+(c===2?K[9]:0)+(t>=52?K[10]:top?K[11]:0);
+                        if(pend===0)cost-=this.pts[t]*K[12];
+                        else if(!isB)cost+=K[13]+this.pts[t]*K[14];else cost-=K[15]+(this.pts[t]?this.pts[t]:0);
+                        if(cost<bc){bc=cost;pick=t;}
+                    }
+                    if(pick>=0) {
+                        const gain=tp*K[16]+(pend===0?K[17]:K[18])+(tp>=10?10:0);
+                        if(mate?(tp<5&&pend>0?!(this.boss(s,pick,false)&&val<LL.length-5&&pick<52):!this.boss(s,pick,false)):bc>gain+4)pick=-1;
+                    }
+                }
+                if(pick>=0)this.put(s,pick);else this.discard(s,L.g,mate&&safe);
+                return;
+            }
+            const feed=mate&&safe;
+            if(L.P) {
+                const LL=this.byG[L.g];
+                if(L.T>=2) {
+                    // 有同长连对必须整组跟
+                    let mask=0;for(const t of LL)if(this.cnt[c0+t]===2)mask|=1<<this.ord[t];
+                    const m=(1<<L.T)-1;let w=-1;
+                    for(let o=0;o<=15;o++)if(((mask>>o)&m)===m){w=o;if(o+L.T-1>val&&!feed)break;}
+                    if(w>=0)for(let o=w;o<w+L.T;o++)for(const t of LL)if(this.ord[t]===o&&this.cnt[c0+t]===2){this.put(s,t);this.put(s,t);break;}
+                }
+                let mine=0;for(let i=0;i<this.pn[s];i+=2)mine++;
+                while(mine<L.P) {
+                    let pick=-1,bc=1e9;
+                    for(const t of LL)if(this.cnt[c0+t]===2) {
+                        const o=this.ord[t];let c=o+(t>=52?8:0);
+                        if(feed)c-=this.pts[t]*4;
+                        else if(!mate&&!L.T&&o>val&&mine===0&&(tp>0||pend===0||this.boss(s,t,true)))c-=22+(pend===0||this.boss(s,t,true)?this.pts[t]:-this.pts[t]);
+                        else c+=this.pts[t]*1.5;
+                        if(c<bc){bc=c;pick=t;}
+                    }
+                    if(pick<0)break;this.put(s,pick);this.put(s,pick);mine++;
+                }
+            }
+            while(this.pn[s]<n)this.discard(s,L.g,feed);
+            return;
+        }
+        if(have>0) {
+            const LL=this.byG[L.g];for(const t of LL)while(this.cnt[c0+t])this.put(s,t);
+            this.vd[s*5+L.g]=1;while(this.pn[s]<n)this.discard(s,-1,mate&&safe);return;
+        }
+        this.vd[s*5+L.g]=1;
+        // 断门：毙还是垫
+        if(L.g!==4&&this.gl[s*5+4]>=n&&!(mate&&safe)&&(!mate||tp>=10)) {
+            const LL=this.byG[4],cur=val>=100?val-100:-1,contested=pend>0&&(this.vd[((s+1)&3)*5+L.g]&&!this.pn[(s+1)&3]||this.vd[((s+3)&3)*5+L.g]&&!this.pn[(s+3)&3]);
+            if(L.P===0) {
+                let pick=-1,bc=1e9;
+                for(const t of LL) {
+                    const c=this.cnt[c0+t];if(!c||this.ord[t]<=cur)continue;
+                    let v=this.ord[t]+(c===2?4:0)+(t>=52?6:0);
+                    if(contested&&tp>=10)v=this.boss(s,t,false)?-5:20-this.ord[t];
+                    v+=contested?this.pts[t]:-this.pts[t]*1.1;
+                    if(v<bc){bc=v;pick=t;}
+                }
+                if(pick>=0&&(tp>0||n>1||bc<K[19])) {this.put(s,pick);while(this.pn[s]<n)this.discard(s,4,!contested);return;}
+            } else {
+                let mask=0,pc=0;for(const t of LL)if(this.cnt[c0+t]===2){mask|=1<<this.ord[t];pc++;}
+                if(pc>=L.P) {
+                    if(L.T>=2) {
+                        const m=(1<<L.T)-1;
+                        for(let o=0;o<=15;o++)if(((mask>>o)&m)===m&&o+L.T-1>cur) {
+                            for(let q=o;q<o+L.T;q++)for(const t of LL)if(this.ord[t]===q&&this.cnt[c0+t]===2){this.put(s,t);this.put(s,t);break;}
+                            let need=L.P-L.T;for(const t of LL)if(need>0&&this.cnt[c0+t]===2){this.put(s,t);this.put(s,t);need--;}
+                            while(this.pn[s]<n)this.discard(s,4,true);return;
+                        }
+                    } else {
+                        let pick=-1;for(const t of LL)if(this.cnt[c0+t]===2&&this.ord[t]>cur){pick=t;break;}
+                        if(pick>=0&&(tp>0||pick<52||pend===0)) {
+                            this.put(s,pick);this.put(s,pick);let need=L.P-1;
+                            for(const t of LL)if(need>0&&this.cnt[c0+t]===2){this.put(s,t);this.put(s,t);need--;}
+                            while(this.pn[s]<n)this.discard(s,4,true);return;
+                        }
+                    }
+                }
+            }
+        }
+        while(this.pn[s]<n)this.discard(s,-1,mate&&safe);
+    }
+    lead(s) {const K=this.K[s&1];
+        const c0=s*54,e1=(s+1)&3,e2=(s+3)&3,m=(s+2)&3,myT=this.gl[s*5+4];
+        let outT=0;for(const t of this.byG[4])outT+=this.out[t];outT-=myT;
+        const eT=!(this.vd[e1*5+4]&&this.vd[e2*5+4])&&outT>0;
+        let bv=-1e9,bt=-1,bn=1,bo=-1;
+        for(let k=0;k<5;k++) {
+            const len=this.gl[s*5+k];if(!len)continue;
+            const L=this.byG[k],danger=k<4&&eT&&((this.vd[e1*5+k]&&!this.vd[e1*5+4])||(this.vd[e2*5+k]&&!this.vd[e2*5+4]));
+            const mateVoid=k<4&&this.vd[m*5+k]&&!this.vd[m*5+4]&&!danger;
+            // 从大到小，边走边知道外面还有没有更大的
+            let hs=false,hp=false,run=0,prevO=-9;
+            for(let i=L.length-1;i>=0;) {
+                const o=this.ord[L[i]];let ns=false,np=false,j=i,pt=-1;
+                for(;j>=0&&this.ord[L[j]]===o;j--) {
+                    const t=L[j],c=this.cnt[c0+t],x=this.out[t]-c;if(x>0)ns=true;if(x>1)np=true;
+                    if(!c)continue;
+                    let v;
+                    if(k<4) v=hs?K[20]-o*K[21]-this.pts[t]*K[22]+(mateVoid?K[23]+this.pts[t]*2:0)-(danger?K[24]+this.pts[t]*2:0)-(c===2?K[25]:0)+(len<=2?K[26]:0)
+                               :danger?K[27]-this.pts[t]*2:K[28]+this.pts[t]+(c===2?-K[29]:0);
+                    else v=!eT?(this.sz[s]===myT?20:-6)-o*0.2:hs?(K[30]-o*K[31]-this.pts[t]*2+(myT*3>outT*1.3?K[32]:0)-(c===2?6:0)):K[33]+(myT*3>outT?K[34]:-K[35])-(t>=52?K[36]:0)-(c===2?6:0);
+                    v+=Math.random()*6;if(v>bv){bv=v;bt=t;bn=1;}
+                    if(c===2) {
+                        pt=t;
+                        if(k<4)v=hp?K[37]+o*K[38]-this.pts[t]*K[39]-(danger?12:0):danger?K[40]-this.pts[t]:K[41]+this.pts[t]*2;
+                        else v=!eT?0:hp?K[42]+o*0.2-this.pts[t]*2+(myT*3>outT*1.4?K[43]:0):K[44]+(myT*3>outT?K[45]:-K[46]);
+                        v+=Math.random()*6;if(v>bv){bv=v;bt=t;bn=2;}
+                    }
+                }
+                if(pt>=0){run=prevO===o+1?run+1:1;prevO=o;
+                    if(run>=2){let v=(k<4?(danger?K[47]:K[48]):K[49]+(myT*3>outT?6:-6))+run*6+Math.random()*K[50];if(v>bv){bv=v;bn=run*2;bo=o;bt=pt;}}}
+                hs=hs||ns;hp=hp||np;i=j;
+            }
+        }
+        if(bn<=2){for(let i=0;i<bn;i++)this.put(s,bt);return;}
+        const L=this.byG[this.grp[bt]];
+        for(let o=bo;o<bo+bn/2;o++)for(const t of L)if(this.ord[t]===o&&this.cnt[c0+t]===2){this.put(s,t);this.put(s,t);break;}
+    }
+    // 从当前局面打到底，返回闲家总分
+    rollout(world,cand) {
+        const B=this.base,g=this.g,me=this.me;
+        this.gl.fill(0);this.vd.set(B.vd);this.out.set(B.out);
+        for(let s=0;s<4;s++) {
+            const src=s===me?B.cnt:world,off=s===me?0:s*54;let n=0;
+            for(let t=0;t<54;t++){const c=src[off+t];this.cnt[s*54+t]=c;if(c){this.gl[s*5+this.grp[t]]+=c;n+=c;}}
+            this.sz[s]=n;this.pn[s]=0;
+        }
+        this.w1=-1;let score=g.score,leader,win=-1,val=-1,tp=0,L=null,done=0;
+        if(this.lead0<0)leader=me;
+        else {
+            leader=this.lead0;L=this.L0;
+            for(let q=0;q<4;q++){const s=(leader+q)&3,p=this.now[s];if(s===me||!p.length)break;
+                for(let i=0;i<p.length;i++){this.pl[s][i]=p[i];tp+=this.pts[p[i]];}this.pn[s]=p.length;done++;
+                const v=this.value(this.pl[s],p.length,L);if(v>val){val=v;win=s;}}
+        }
+        if(cand)for(const t of cand)this.put(me,t);else {this.lead(leader);cand=Array.from(this.pl[leader].subarray(0,this.pn[leader]));}
+        if(!L)L=this.struct(this.pl[me],cand.length);
+        for(let i=0;i<cand.length;i++)tp+=this.pts[cand[i]];
+        {const v=this.value(this.pl[me],cand.length,L);if(v>val){val=v;win=me;}
+         if(L.g!==this.grp[cand[0]]||cand.some(t=>this.grp[t]!==L.g))this.vd[me*5+L.g]=1;}
+        done++;
+        for(;;) {
+            for(;done<4;done++) {
+                const s=(leader+done)&3;let pend=0;for(let q=done+1;q<4;q++)if((((leader+q)&3)&1)!==(s&1))pend++;
+                this.follow(s,L,win,val,tp,pend);
+                const a=this.pl[s],n=this.pn[s];for(let i=0;i<n;i++)tp+=this.pts[a[i]];
+                const v=this.value(a,n,L);if(v>val){val=v;win=s;}
+            }
+            if(this.w1<0)this.w1=win;
+            if((win&1)!==this.dTeam)score+=tp;
+            if(this.sz[me]===0)break;
+            leader=win;this.pn.fill(0);tp=0;this.lead(leader);
+            const n=this.pn[leader];L=this.struct(this.pl[leader],n);val=this.value(this.pl[leader],n,L);win=leader;
+            for(let i=0;i<n;i++)tp+=this.pts[this.pl[leader][i]];done=1;
+        }
+        if((win&1)!==this.dTeam) {
+            let bp=0;if(this.knownBottom)for(const t of this.knownBottom)bp+=this.pts[t];
+            else for(let t=0;t<54;t++)bp+=this.pts[t]*world[216+t];
+            score+=bp*(L.P>=2&&L.T===L.P?Math.pow(4,L.P):L.P?4:2);
+        }
+        return score;
+    }
+    // 分数对本方的价值：过80换庄最关键，其次是每40分一级，同级内多抢少丢也算数
+    utility(score) {
+        const x=Math.min(score,240);
+        const lv=x<=0?-3:x<40?-2:x<80?-1:x<120?0.6:x<160?1.4:x<200?2.2:3;
+        const u=lv+x/40*0.6;return this.team===this.dTeam?-u:u;
+    }
+    begin(cands) {
+        this.observe();const g=this.g,T=Brain13.type;
+        const f=g.firstPlayerOfRound;this.lead0=f>=0&&g.played[f].length?f:-1;
+        this.now=g.played.map(p=>p.map(T));
+        this.L0=this.lead0>=0?this.struct(Int8Array.from(this.now[this.lead0]),this.now[this.lead0].length):null;
+        const seen=new Set();this.arms=[];
+        for(const c of cands){const ty=c.cards.map(T).sort((a,b)=>a-b),key=ty.join();if(seen.has(key))continue;seen.add(key);
+            this.arms.push({...c,ty,n:0,sum:0,pts:0,lose:0});}
+        // 本墩归属已定时的常识：差不多的选择里，分给对家、不给对手
+        if(this.lead0>=0) {
+            const sec=g.phase3CurrentWinnerSecurity(this.me),w=sec.winner;
+            if(w>=0&&(sec.secure||(sec.risk<0.06&&(w&1)===this.team)))for(const a of this.arms) {
+                const p=a.cards.reduce((n,c)=>n+c.score,0);
+                if((w&1)===this.team)a.bonus=p*0.02;
+                else if(g.phase3SimulateCandidate(this.me,a.cards).winner===w)a.bonus=-p*0.014;
+            }
+            // 对方领先，而我有稳赢的同门大牌：差不多时就压上去，不捂在手里
+            const lead=g.played[this.lead0];
+            if(w>=0&&(w&1)!==this.team&&!lead[0].isTrump)for(const a of this.arms) {
+                if(a.cards.some(c=>c.isTrump||c.suit!==lead[0].suit))continue;
+                const x=g.phase3SimulateCandidate(this.me,a.cards);
+                if(x.winner===this.me&&x.risk<0.12)a.bonus=(a.bonus||0)+0.1;
+            }
+        }
+        if(this.lead0<0)this.leadSense();else this.followSense();
+        this.live=this.arms.slice();this.worlds=0;
+    }
+    // ---------- 跟牌牌理 ----------
+    // 明显吃亏的出法直接排除；推演里那一两分的差距不足以推翻常识。
+    followSense() {
+        const g=this.g,me=this.me,hand=g.hands[me],lead=g.played[this.lead0],n=lead.length;
+        if(hand.length<=n||this.arms.length<2)return;
+        const sec=g.phase3CurrentWinnerSecurity(me),w=sec.winner;if(w<0)return;
+        const mate=(w&1)===this.team,sideLead=!lead[0].isTrump,table=g.played.flat().reduce((q,c)=>q+c.score,0);
+        const follows=c=>sideLead?(!c.isTrump&&c.suit===lead[0].suit):c.isTrump;
+        const isVoid=!hand.some(follows),topR=g.currentRank===12?11:12;
+        for(const a of this.arms) {
+            a.bonus=a.bonus||0;a.why=[];a.bad=false;
+            a.p=a.cards.reduce((q,c)=>q+c.score,0);a.win=g.phase3SimulateCandidate(me,a.cards).winner===me;
+            a.tr=a.cards.filter(c=>c.isTrump).length;a.jk=a.cards.filter(c=>c.rankIdx>=13).length;
+        }
+        const lose=this.arms.filter(a=>!a.win);
+        const minP=lose.length?Math.min(...lose.map(a=>a.p)):0,minT=lose.length?Math.min(...lose.map(a=>a.tr)):0,minJ=lose.length?Math.min(...lose.map(a=>a.jk)):0;
+        const safeMate=mate&&(sec.secure||sec.risk<0.2);
+        for(const a of this.arms) {
+            // 伙伴已经大了：没有分、或他本来就稳，不用主牌去毙他
+            if(a.win&&mate&&sideLead&&isVoid&&hand.length-n>=3&&(safeMate||table<10))a.bad=true;
+            // 赢不了的墩，不白垫主牌、不白扔王；伙伴稳赢时给他送主牌分除外
+            if(!a.win&&!(safeMate&&a.p>minP&&!a.jk)&&((sideLead&&a.tr>minT)||a.jk>minJ))a.bad=true;
+            if(!mate) {
+                if(!a.win&&a.p>minP){a.bonus-=0.1+(a.p-minP)*0.02;a.why.push('对方正领先，不该多送分');}
+                if(a.win&&isVoid&&sideLead&&table>=10&&n<=2){a.bonus+=0.1+table*0.012;a.why.push(`桌上有${table}分，断门又压得过，毙回来`);}
+            } else if(safeMate&&!a.win) a.why.push(a.p>minP?'伙伴稳赢，把分交给他':'伙伴已经大了，不浪费主牌');
+            // 垫别门的牌时留住顶张，尤其是无主
+            if(!a.win)for(const c of a.cards)if(!c.isTrump&&!follows(c)&&c.rankIdx===topR)a.bonus-=g.trumpSuit===4?0.3:0.2;
+        }
+        const ok=this.arms.filter(a=>!a.bad);if(ok.length)this.arms=ok;
+    }
+    // ---------- 首发牌理 ----------
+    // 推演有一个先天盲点：它以为“大牌以后再出也一样”，差距很小时又会随便挑。
+    // 所以先按牌理给每种首发定倾向，推演要有明显优势才能推翻。
+    leadSense() {
+        const g=this.g,me=this.me,W=g.v14Sense||Brain13.SENSE,hand=g.hands[me],opp=[(me+1)&3,(me+3)&3],mate=(me+2)&3;
+        const pairOf=new Set(g.getPairs(hand).flat().map(c=>c.id));
+        // 外面（不含自己和已知底牌）还剩多少主；我的主是否已经压倒性占优
+        const myT=hand.filter(c=>c.isTrump).length,outT=this.unk.filter(t=>this.grp[t]===4).length;
+        const early=hand.length>=10,sideLen=q=>hand.filter(c=>!c.isTrump&&c.suit===q).length;
+        // 某门外面还剩几张：一张不剩，对手必然断门；剩得少，多半有人断门
+        const outS=[0,1,2,3].map(q=>this.unk.filter(t=>this.grp[t]===q).length);
+        const isOut=(o,q)=>g.voidMap[o][q]||outS[q]===0;
+        // 对手要一张不剩才能毙，所以只看“断门”的可能性
+        const holdP=q=>Math.max(-0.3,1-2*Math.pow(2/3,outS[q]));
+        const ruffable=(q,cs)=>opp.some(o=>isOut(o,q)&&g.phase4SeatCanSupply(o,me,cs,4));
+        // 手里还有没有“该先出的副牌”：稳赢的大牌，或外面最多一种对子能压的大对子
+        const units=[...g.getPairs(hand),...hand.filter(c=>!pairOf.has(c.id)).map(c=>[c])].filter(u=>!u[0].isTrump&&!ruffable(u[0].suit,u));
+        const urgent=units.some(u=>{const h=g.phase5HigherEnemyStructures(me,u);return h===0||(u.length===2&&u[0].rankIdx>=9&&h<=1);});
+        for(const a of this.arms) {
+            const c=a.cards[0],n=a.cards.length;a.bonus=0;a.why=[];
+            if(n===hand.length)continue;
+            const p=a.cards.reduce((q,x)=>q+x.score,0),higher=g.phase5HigherEnemyStructures(me,a.cards);
+            const boss=higher===0||g.phase3IsProvablySafeThrow(me,a.cards);
+            const ruffers=c.isTrump?[]:opp.filter(o=>isOut(o,c.suit)&&g.phase4SeatCanSupply(o,me,a.cards,4));
+            if(ruffers.length) {
+                // 对手已断这门还有主：出什么都是送给他毙
+                a.bonus-=W.void+p*W.pt;a.why.push(`${ruffers.map(o=>NAMES[o]).join('、')}已断${SUITS[c.suit]}且可能有主，再出容易被毙`);
+            } else if(!c.isTrump&&boss) {
+                // 稳赢的大牌：趁对手还得跟牌时兑现；单张不拆同点对子
+                if(n>1||!pairOf.has(c.id)){a.bonus+=(W.cash+(n>1?W.cash*0.5:0))*holdP(c.suit)+(early?Math.max(0,sideLen(c.suit)-4)*0.02:0);a.why.push('这门外面已没有更大的，趁对手未断门先兑现');}
+            }
+            // 伙伴断了这门、能毙：不急着送小牌给他毙。这个机会跑不掉，别门的大牌却会过期
+            if(!c.isTrump&&!boss&&!ruffers.length&&g.voidMap[mate][c.suit]&&g.phase4SeatCanSupply(mate,me,a.cards,4)) {
+                if(urgent){a.bonus-=W.mate;a.why.push('伙伴虽能毙这门，但我还有别的副牌大牌没兑现，先出大牌');}
+                else a.why.push('副牌大牌已出完，出小牌让伙伴毙');
+            }
+            const bigPair=n===2&&pairOf.has(c.id)&&!c.isTrump&&!boss&&!ruffers.length&&c.rankIdx>=9&&higher<=1;
+            const sidePair=!c.isTrump&&n>=2&&g.getPairs(a.cards).length*2===n&&!boss&&!ruffers.length;
+            if(bigPair){a.bonus+=W.cash*0.75;a.why.push('大对子，外面最多只有一种对子能压，趁早出，拖久了会被毙');}
+            else if(sidePair&&!p&&early&&higher<=3){a.bonus+=W.cash*0.4;a.why.push('副牌对子宜早出，对手断门后就走不掉了');}
+            // 钓主先看实力：主牌不占优，钓完主只会被别人拿捏；王更要留着夺回牌权
+            if(c.isTrump&&myT<hand.length&&hand.length>=5&&myT<outT*0.4) {
+                a.bonus-=W.fish+(c.rankIdx>=13?W.fish*0.6:0);a.why.push('自己的主牌不占优势，不宜钓主');
+            }
+            if(c.isTrump&&early&&myT<hand.length) {
+                const pairs=n>=2,control=boss&&myT>=outT*0.6;
+                if(pairs&&!control){a.bonus-=W.hold+(n>2?W.hold*0.4:0);a.why.push('主对、主连对留着保底和毙牌，没有绝对把握不先出');}
+                if(urgent&&!(control&&pairs)){a.bonus-=W.side;a.why.push('手里还有该先兑现的副牌大牌或对子');}
+            }
+            if(p&&!boss&&!bigPair) {
+                const cover=!c.isTrump&&!ruffers.length&&g.voidMap[mate][c.suit]&&g.phase4SeatCanSupply(mate,me,a.cards,4);
+                if(!cover){a.bonus-=W.risk+p*W.pt;a.why.push(`带${p}分但外面还有更大的牌，容易白送分`);}
+            }
+        }
+    }
+    beginBury(hand,cands) {
+        const T=Brain13.type,g=this.g,keep=g.hands[this.me],bottom=g.bottomCards;
+        g.hands[this.me]=hand;g.bottomCards=[];
+        try {this.observe();} finally {g.hands[this.me]=keep;g.bottomCards=bottom;}
+        for(let s=0;s<4;s++)if(s!==this.me)this.need[s]=25;this.need[4]=0;
+        this.lead0=-1;this.L0=null;this.now=[[],[],[],[]];
+        this.arms=cands.map(c=>{const ty=null,kb=c.cards.map(T),cnt=this.base.cnt.slice();for(const t of kb)cnt[t]--;
+            return {...c,ty,kb,cnt,n:0,sum:0,pts:0,lose:0};});
+        this.live=this.arms.slice();this.worlds=0;
+    }
+    // 叫主阶段：猜出四家的牌，庄家按常规埋底后打到底
+    beginAuction() {
+        // 此时庄家还没拿底牌，谁都不知道底里是什么，不能当作已知
+        const g=this.g,d=g.dealer;g.dealer=-1;
+        try {this.observe();} finally {g.dealer=d;}
+        this.need=[0,1,2,3].map(s=>s===this.me?0:25).concat(8);this.trBias=[1,1,1,1,1];
+        this.lead0=-1;this.L0=null;this.now=[[],[],[],[]];
+    }
+    sampleAuction() {const w=this.sampleWorld();for(let t=0;t<54;t++)w[this.me*54+t]=this.base.cnt[t];return w;}
+    auctionRollout(full) {
+        const w=full.slice(),d=this.dealer,len=[0,0,0,0,0],list=[];
+        for(let t=0;t<54;t++){w[d*54+t]+=w[216+t];w[216+t]=0;len[this.grp[t]]+=w[d*54+t];}
+        for(let t=0;t<54;t++)for(let n=0;n<w[d*54+t];n++) {const k=this.grp[t];
+            list.push([(k===4?100:len[k]*2)+this.ord[t]+this.pts[t]*1.6+(w[d*54+t]===2?6:0)+(k<4&&this.ord[t]===this.byG[k].length-1?25:0),t]);}
+        list.sort((a,b)=>a[0]-b[0]);
+        for(let i=0;i<8;i++){w[d*54+list[i][1]]--;w[216+list[i][1]]++;}
+        const me=this.me,B=this.base.cnt;this.me=d;this.base.cnt=w.slice(d*54,d*54+54);this.knownBottom=null;
+        const s=this.rollout(w,null);this.me=me;this.base.cnt=B;return this.utility(s);
+    }
+    // 跑一批推演；逐步淘汰明显差的出法，把时间留给难分高下的几手
+    step() {
+        const w=this.sampleWorld();
+        for(const a of this.live){if(a.kb){this.base.cnt=a.cnt;this.knownBottom=a.kb;}const s=this.rollout(w,a.ty);a.n++;a.sum+=this.utility(s);a.pts+=s;if((this.w1&1)!==this.team)a.lose++;}
+        this.worlds++;
+        if((this.worlds===40||this.worlds===90||this.worlds===200||this.worlds===420)&&this.live.length>3) {
+            this.live.sort((a,b)=>(b.sum/b.n+(b.bonus||0))-(a.sum/a.n+(a.bonus||0)));this.live=this.live.slice(0,Math.max(3,Math.ceil(this.live.length/2)));
+        }
+    }
+    best() {const L=this.live.slice().sort((a,b)=>(b.sum/b.n+(b.bonus||0))-(a.sum/a.n+(a.bonus||0)));return L[0];}
 }
 
 // Game engine
@@ -582,7 +1069,7 @@ class TractorEngine {
 
     async startGame() {
         const epoch=++this.dealEpoch;clearTimeout(this.auctionTimer);this.auctionTimer=null;clearTimeout(this.trickTimer);this.trickTimer=null;
-        this.dealingFinished=false;this.auctionHistory=[];this.revealedBottom=[];this.bottomDecision=null;this.bottomRevealIndex=0;this.pauseMode=null;
+        this.dealingFinished=false;this.lastBuryReasons=null;this.auctionHistory=[];this.revealedBottom=[];this.bottomDecision=null;this.bottomRevealIndex=0;this.pauseMode=null;
         document.getElementById('bottom-reveal').hidden=true;
         document.getElementById('trick-readback').hidden=true;
         this.phase = 'DEALING';
@@ -742,41 +1229,17 @@ class TractorEngine {
             // 已有主牌时，机器人尝试反主（每人只能用一次）
             if (this.overturnUsed[pidx]) return;
             
-            // 先检查是否有一对大王或一对小王（可以用来反无主牌）
-            let jokerPairs = this.getJokerPairsForOverturn(pidx);
-            if (jokerPairs) {
-                this.overturnUsed[pidx] = true;
-                // 用大王/小王反主：主牌变为"无主"（suit=4，仅jokers+级牌为主）
-                this.trumpSuit = 4; // 特殊值：无花色主，只有joker和级牌是主
-                if (this.gameCount === 0) this.dealer = pidx;
-                this.calcWeights();
-                let jokerName = jokerPairs === 'big' ? '大王' : '小王';
-                this.recordAuction(pidx,'机器人王对反主',this.hands[pidx].filter(c=>c.rankIdx===(jokerPairs==='big'?14:13)));
-                this.showFX(`💻 ${NAMES[pidx]}用一对${jokerName}反主！无花色主`);
-                speakText(`电脑反主，无花色`);
-                this.updateUI();
-                return;
-            }
-            
-            // 普通级牌对子反主
-            let pairs = this.getPairs(this.hands[pidx].filter(c => c.rankIdx === this.currentRank));
-            for (let p of pairs) {
-                if (p[0].suit !== this.trumpSuit) {
-                    let newSuitCount = this.hands[pidx].filter(c => c.suit === p[0].suit).length;
-                    let oldSuitCount = this.hands[pidx].filter(c => c.suit === this.trumpSuit).length;
-                    if (newSuitCount > oldSuitCount + 1 && newSuitCount >= 5) {
-                        this.overturnUsed[pidx] = true;
-                        this.trumpSuit = p[0].suit;
-                        if (this.gameCount === 0) this.dealer = pidx;
-                        this.calcWeights();
-                        this.recordAuction(pidx,'机器人级牌对反主',p);
-                        this.showFX(`💻 ${NAMES[pidx]}反主 ${SUITS[p[0].suit]}`);
-                        speakText(`电脑反主`);
-                        this.updateUI();
-                        break;
-                    }
-                }
-            }
+            // V13：等牌发完、看清自己全部的牌，再推演“反主后是否真的更好”。
+            if(!this.dealingFinished)return;
+            let o=null;try {o=this.v13OverturnChoice(pidx);}catch(e){console.warn('V13 反主推演异常，本次不反主',e);}
+            if(!o)return;
+            this.overturnUsed[pidx]=true;this.trumpSuit=o.suit;
+            if(this.gameCount===0) {this.dealer=pidx;this.currentRank=this.teamRanks[pidx%2];}
+            this.calcWeights();
+            this.recordAuction(pidx,o.joker?'机器人王对反主':'机器人级牌对反主',o.cards);
+            this.showFX(o.joker?`💻 ${NAMES[pidx]}用一对${o.joker==='big'?'大王':'小王'}反主！无花色主`:`💻 ${NAMES[pidx]}反主 ${SUITS[o.suit]}`);
+            speakText(o.joker?'电脑反主，无花色':'电脑反主');
+            this.updateUI();
         }
     }
 
@@ -1123,19 +1586,14 @@ class TractorEngine {
             // Phase 1 修复：用“整组选择”埋底。对子被视为2张一组，正常情况下要么两张都留、
             // 要么两张一起埋，杜绝旧逻辑在候选不足8张时又从保护对子里抽走一张。
             let toBury = this.chooseAIBottomCards(pHand, longestSuit, longestSuitCount, isStrongTrump);
+            // V13：把原方案和多种断门／藏分方案放在一起推演，取保庄效果最好的
+            try {
+                toBury=this.v13ChooseBury(pHand);
+                this.lastBuryReasons=this.v15Explain(pHand,toBury);
+            } catch(e) {console.warn('V13 埋底推演异常，改用原有埋法',e);}
 
-            // Phase 2.9：把埋底理由写进AI思考日志，方便实战复盘。
-            if (this.lastBottomAnalysis) {
-                let a = this.lastBottomAnalysis;
-                this.logAiDecision(this.dealer, '埋底', toBury, {
-                    reasons: [
-                        `保底能力：${a.defenseLevel}（主牌${a.trumpCount}张，高主${a.highTrumpCount}张）`,
-                        `底牌分数：${a.bottomPoints}分`,
-                        `高价值对子/拖拉机已提高保护优先级`
-                    ],
-                    publicSummary: `埋底策略优先低分、短门小牌；弱保底时尤其禁止主动压大分。`
-                });
-            }
+            this.logAiDecision(this.dealer,'埋底',toBury,{reasons:this.lastBuryReasons||[],
+                publicSummary:'先看主牌强弱，再逐门决定断门、留大牌、藏不藏分，最后推演比较。'});
 
             this.bottomCards = toBury;
             this.hands[this.dealer] = pHand.filter(c => !toBury.includes(c));
@@ -2509,7 +2967,7 @@ class TractorEngine {
         choices.sort((a,b)=>(a.sim.secure?0:1)-(b.sim.secure?0:1) || a.sim.risk-b.sim.risk || a.cost-b.cost);
         const b=choices[0];
         if(!b) return null;
-        return {cards:b.cards,kind:'V12 对家分牌护航',score:100*(1-b.sim.risk)-b.cost,
+        return {cards:b.cards,kind:'V17 对家分牌护航',score:100*(1-b.sim.risk)-b.cost,
             reasons:[`我方暂时领先，但桌面${ctx.tablePoints}分仍可能被后手抢走`,b.sim.secure?'以最低代价封住后手':'降低后手压过或反毙风险，不把未知断门当作安全']};
     }
 
@@ -2530,7 +2988,7 @@ class TractorEngine {
         const breaks=this.getPairs(this.hands[pidx].filter(c=>c.isTrump)).some(p=>p.filter(c=>b.cards.includes(c)).length===1);
         const expensive=breaks || b.cards.some(c=>c.rankIdx>=13);
         if(!last && table===0 && expensive && !followup && candidates.some(x=>this.phase3SimulateCandidate(pidx,x.cards).winner!==pidx)) return null;
-        return {cards:b.cards,kind:'V12 断门毙牌抢权',score:b.value,
+        return {cards:b.cards,kind:'V17 断门毙牌抢权',score:b.value,
             reasons:[last?'最后一墩，优先保底或抠底':'敌方领先且我已断门，优先毙回牌权',b.sim.secure?'最低充分主牌可封口':'兼顾反毙风险、分数与主牌成本']};
     }
 
@@ -2621,7 +3079,7 @@ class TractorEngine {
         }
         let scored=candidates.map(x=>({...x,...this.phase3ScoreFollowCandidate(pidx,x.cards)})).sort((a,b)=>b.score-a.score);
         let best=scored[0];
-        return {cards:best.cards,kind:'V12 合法跟牌与牌权风险评估',score:best.score,reasons:best.reasons,
+        return {cards:best.cards,kind:'V17 合法跟牌与牌权风险评估',score:best.score,reasons:best.reasons,
             top:scored.slice(0,5).map(x=>({cards:x.cards,score:x.score,tag:x.tag}))};
     }
 
@@ -2824,8 +3282,176 @@ class TractorEngine {
             if(avoidedPoints) best.reasons.push('已排除无保护分牌：外面的大牌/匹配主牌未排除时不主动送分');
             if(!protectedPool.length) best.reasons.push('仅余风险分牌可出，按损失与牌权选择，无法保证保住全部分');
         }
-        return best?{cards:best.cards,kind:'V12 首发：副牌窗口、结构保留与断门推理',score:best.score,reasons:best.reasons,
+        return best?{cards:best.cards,kind:'V17 首发：副牌窗口、结构保留与断门推理',score:best.score,reasons:best.reasons,
             top:scored.slice(0,5).map(x=>({cards:x.cards,score:x.score,tag:x.tag}))}:null;
+    }
+
+    // ---------- V13：推演选牌 ----------
+    v13Candidates(pidx) {
+        const first=this.played[this.firstPlayerOfRound];
+        if(first&&first.length)return this.phase3GenerateFollowCandidates(pidx);
+        return this.generateLeadCandidates(pidx,[]).filter(x=>this.phase3IsSafeLeadShape(pidx,x.cards));
+    }
+    v13Begin(pidx) {
+        const cands=this.v13Candidates(pidx);
+        if(!cands.length)return null;
+        const b=new Brain13(this,pidx);b.begin(cands);return b;
+    }
+    v13Finish(b,pidx) {
+        const a=b.best();
+        const first=this.played[this.firstPlayerOfRound];
+        if(first&&first.length&&!this.isValidPlay(pidx,a.cards,true))return null;
+        return {cards:a.cards,score:a.n?a.sum/a.n:0,b,a};
+    }
+    v13ChooseSync(pidx) {
+        const b=this.v13Begin(pidx);if(!b)return this.choosePhase3Move(pidx);
+        if(b.arms.length>1){const N=this.v13Worlds||100;while(b.worlds<N)b.step();}
+        return this.v13Finish(b,pidx)||this.choosePhase3Move(pidx);
+    }
+    // ---------- 埋底：先看主牌，再逐门看副牌 ----------
+    // 第一步，估计保底把握（0～1）：主牌张数最要紧，其次是级牌和王、主对子
+    v15Guard(hand) {
+        const t=hand.filter(c=>c.isTrump),high=t.filter(c=>c.weight>=700).length,jk=t.filter(c=>c.rankIdx>=13).length;
+        const nt=this.trumpSuit===4?4:0; // 无主时主牌本来就少，标准相应放低
+        const x=(t.length+nt-10.5)*0.42+(high-nt/2-2.5)*0.38+jk*0.3+(this.getPairs(t).length-1.5)*0.22;
+        return 0.25+0.5/(1+Math.exp(-x)); // 按数百局实际保底率校准过
+    }
+    // 每条牌理值几分：由一千副庄家牌、三万多种埋法推演后统计得出。
+    // 三列依次是主牌弱（8张上下）、中（10张上下）、强（12张以上），第四列是无主。
+    static get BURY() {return {
+        point:[0.95,0.5,0.17,0.5],          // 每埋1分的代价：主越弱越埋不起
+        void:[8,8.4,2.6,4.5],               // 断一门：主中等或偏弱时最需要靠断门毙牌
+        aceAlone:[5,7.4,3.4,4.2],           // 只留一张A：先兑现，马上断门
+        aceShort:[1.6,2.2,0.6,1.3],         // A带一两张小牌
+        one:[3.8,4.2,0,1.9],two:[4.4,4.6,1.7,2.5],three:[0.7,0.7,0,0.5], // 只剩一、二、三张，接近断门
+        ace:[4.7,4.7,3.6,3.6],kingWithA:[2.4,3.6,2.3,3],king:[1.1,1.6,0.9,0.9], // 埋掉A、K的损失
+        pairBig:[2.6,4.1,5.4,3.2],pairSmall:[2.5,2.5,2.4,2.4],  // 整对埋掉
+        splitBig:[4.5,4.5,5.7,3],splitSmall:[2.1,2.5,3,2.3],    // 拆对
+        tractor:[5.3,6.3,7.1,7.3],          // 毁掉连对
+        naked:[0.35,0.27,0.27,0.25],withA:[0.2,0.11,0.14,0.18], // 留在手里没保护的每1分
+        long:[0.09,0.11,0.21,0.11]          // 长套的价值（按张数平方）
+    };}
+    v15Weight(k,nT) {
+        const w=TractorEngine.BURY[k];if(this.trumpSuit===4)return w[3];
+        const x=Math.max(8,Math.min(12.5,nT));
+        return x<=10?w[0]+(w[1]-w[0])*(x-8)/2:w[1]+(w[2]-w[1])*(x-10)/2.5;
+    }
+    // 第二步，给“这门留下 kept、埋掉 gone”打分，单位约等于一局的分数，越高越好
+    v15SuitScore(all,kept,gone,nT) {
+        const W=k=>this.v15Weight(k,nT),A=this.currentRank===12?11:12; // 打A时K就是副牌顶张
+        const down=r=>{do r--;while(r===this.currentRank);return r;},K=down(A);
+        const num=(a,r)=>{let n=0;for(const c of a)if(c.rankIdx===r)n++;return n;};
+        let v=0;for(const c of gone)v-=c.score*W('point');
+        const hadA=num(all,A);v-=(hadA-num(kept,A))*W('ace')+(num(all,K)-num(kept,K))*W(hadA?'kingWithA':'king');
+        const pairs=a=>{const s=new Set();for(let r=0;r<13;r++)if(num(a,r)===2)s.add(r);return s;};
+        const p0=pairs(all),p1=pairs(kept),run=p=>{let n=0;for(const r of p)if(p.has(down(r)))n++;return n;};
+        for(const r of p0) {const k=num(kept,r),big=r>=9;
+            if(k===1)v-=W(big?'splitBig':'splitSmall');else if(!k)v-=W(big?'pairBig':'pairSmall');}
+        v-=(run(p0)-run(p1))*W('tractor');
+        const L=kept.length;if(!L)return v+W('void');
+        const kt=num(kept,A);
+        if(kt)v+=L===1?W('aceAlone'):L<=3?W('aceShort'):0;
+        else v+=L===1?W('one'):L===2?W('two'):L===3?W('three'):0;
+        for(const c of kept)if(c.score&&c.rankIdx!==A&&!(kt&&c.rankIdx===K))v-=c.score*(kt?W('withA'):L<=2?W('naked'):0.03);
+        return v+L*L*W('long');
+    }
+    // 第三步，把四门的埋法组合成8张，按牌理排出最好的若干种
+    v15BuryPlans(hand,limit=10) {
+        const guard=this.v15Guard(hand),nT=hand.filter(c=>c.isTrump).length;
+        const suits=[0,1,2,3].map(s=>hand.filter(c=>!c.isTrump&&c.suit===s).sort((a,b)=>a.rankIdx-b.rankIdx)).filter(x=>x.length);
+        const side=suits.reduce((n,x)=>n+x.length,0);
+        let plans=[{n:0,v:0,cards:[]}];const must=[];
+        if(side<8)must.push(...hand.filter(c=>c.isTrump).sort((a,b)=>(a.weight+a.score*30)-(b.weight+b.score*30)).slice(0,8-side));
+        for(const all of suits) {
+            const opt=new Map(),seen=new Set(),M=all.length;
+            for(let m=0;m<(1<<M);m++) {
+                let k=0,skip=false;for(let i=0;i<M;i++)if(m>>i&1){k++;if(i&&all[i].rankIdx===all[i-1].rankIdx&&!(m>>(i-1)&1)){skip=true;break;}}
+                if(skip||k>8)continue;
+                const gone=all.filter((c,i)=>m>>i&1),kept=all.filter((c,i)=>!(m>>i&1));
+                const v=this.v15SuitScore(all,kept,gone,nT);
+                if(!opt.has(k))opt.set(k,[]);opt.get(k).push({v,gone});
+            }
+            for(const l of opt.values()){l.sort((a,b)=>b.v-a.v);l.length=Math.min(l.length,5);}
+            const next=new Map();
+            for(const p of plans)for(const [k,l] of opt)if(p.n+k<=8-must.length)for(const o of l) {
+                const n=p.n+k;if(!next.has(n))next.set(n,[]);next.get(n).push({n,v:p.v+o.v,cards:[...p.cards,...o.gone]});
+            }
+            plans=[];for(const l of next.values()){l.sort((a,b)=>b.v-a.v);plans.push(...l.slice(0,40));}
+        }
+        // 底分过于集中时，一旦失手就翻盘：把握再大也不宜超过15分太多
+        for(const p of plans){const pt=p.cards.reduce((n,c)=>n+c.score,0);p.v-=Math.max(0,pt-15)*0.2;}
+        return {guard,nT,plans:plans.filter(p=>p.n===8-must.length).sort((a,b)=>b.v-a.v).slice(0,limit).map(p=>({cards:[...p.cards,...must],v:p.v}))};
+    }
+    v13ChooseBury(hand,ms=400) {
+        const {guard,nT,plans}=this.v15BuryPlans(hand);
+        const best=plans[0].v,cands=plans.filter(p=>p.v>best-(this.v15Gap??11)).map(p=>({cards:p.cards,bonus:(p.v-best)*(this.v15Bonus??0.02)}));
+        this.lastBuryGuard={guard,nT};
+        if(cands.length<2||this.v15Mode==='logic')return cands[0].cards;
+        // 牌理上相近的几种，再用推演分高下；明显不合理的方案根本不进来
+        const b=new Brain13(this,this.dealer);b.beginBury(hand,cands);
+        const t0=Date.now(),N=this.v13Worlds;
+        while(N?b.worlds<N:(Date.now()-t0<ms&&b.worlds<1500)||b.worlds<8)b.step();
+        return b.best().cards;
+    }
+    // 用人话说明为什么这样埋，写进复盘资料
+    v15Explain(hand,bury) {
+        const g=this.v15Guard(hand),t=hand.filter(c=>c.isTrump),pts=bury.reduce((n,c)=>n+c.score,0),out=[];
+        out.push(`先看主牌：${t.length}张主（王${t.filter(c=>c.rankIdx>=13).length}张、级牌${t.filter(c=>c.rankIdx===this.currentRank).length}张、主对${this.getPairs(t).length}个），估计保底把握约${Math.round(g*100)}%`);
+        for(let s=0;s<4;s++) {
+            const all=hand.filter(c=>!c.isTrump&&c.suit===s),gone=all.filter(c=>bury.includes(c)),kept=all.filter(c=>!bury.includes(c));
+            if(!gone.length)continue;
+            const show=this.describeCards(gone);
+            out.push(!kept.length?`${SUITS[s]}整门埋掉（${show}）：断门，以后可用主毙`
+                :kept.length===1&&kept[0].rankIdx>=11?`${SUITS[s]}只留${kept[0].getLabel()}：先兑现，随即断门`
+                :`${SUITS[s]}埋散牌（${show}），留下${this.describeCards(kept)}`);
+        }
+        out.push(pts?`底里${pts}分：${t.length>=12?'主牌够强，藏起没保护的分':'换取断门，分数控制在能承受的范围'}`:'底里不放分，防止被抠底加倍');
+        return out;
+    }
+    // 发完牌后比较“维持现在的主”与“我来反主”，值得才反；不再拿到一对王就无脑反无主
+    v13OverturnChoice(pidx) {
+        const opts=[{suit:this.trumpSuit,cards:null}];
+        const jk=this.getJokerPairsForOverturn(pidx);
+        if(jk&&this.trumpSuit!==4)opts.push({suit:4,cards:this.hands[pidx].filter(c=>c.rankIdx===(jk==='big'?14:13)),joker:jk});
+        if(this.trumpSuit!==4)for(const p of this.getPairs(this.hands[pidx].filter(c=>c.rankIdx===this.currentRank&&c.suit<4)))
+            if(p[0].suit!==this.trumpSuit)opts.push({suit:p[0].suit,cards:p});
+        if(opts.length<2)return null;
+        const save={t:this.trumpSuit,d:this.dealer};
+        try {
+            for(const o of opts) {
+                this.trumpSuit=o.suit;this.dealer=o.cards&&this.gameCount===0?pidx:save.d;
+                o.b=new Brain13(this,pidx);o.b.beginAuction();o.sum=0;
+            }
+            const t0=Date.now();let n=0;
+            for(;n<240&&(n<20||Date.now()-t0<250||this.v13Worlds);n++){const seed=opts[0].b.sampleAuction();for(const o of opts)o.sum+=o.b.auctionRollout(seed);}
+            opts.forEach(o=>o.v=o.sum/n);
+        } finally {this.trumpSuit=save.t;this.dealer=save.d;}
+        const best=opts.slice(1).sort((a,b)=>b.v-a.v)[0];
+        return best.v>opts[0].v+0.25?best:null;
+    }
+
+    // 界面用：分小段推演，不卡住画面；想的时间包含在原来的出牌停顿里
+    async v13ChooseAsync(pidx,ms=520) {
+        const epoch=this.dealEpoch;let b=null;
+        try {
+            b=this.phase7WithDecisionCache(()=>this.v13Begin(pidx));
+            if(!b)return this.choosePhase3Move(pidx);
+            const t0=Date.now();
+            while(b.arms.length>1&&b.worlds<1500) {
+                const s0=Date.now();while(Date.now()-s0<20&&b.worlds<1500)b.step();
+                if(Date.now()-t0>=ms&&b.worlds>=12)break;
+                await new Promise(r=>setTimeout(r,0));
+                if(epoch!==this.dealEpoch||this.phase!=='PLAYING'||this.turn!==pidx)return null;
+            }
+            const d=this.v13Finish(b,pidx);if(!d)return this.choosePhase3Move(pidx);
+            const rank=b.arms.filter(a=>a.n).sort((x,y)=>(y.sum/y.n+(y.bonus||0))-(x.sum/x.n+(x.bonus||0)));
+            const pt=a=>Math.round(a.pts/a.n),second=rank.find(a=>a!==d.a&&a.n===d.a.n);
+            d.kind='V17 推演选牌';d.top=rank.slice(0,5).map(a=>({cards:a.cards,score:a.sum/a.n,tag:`推演${a.n}局，闲家约${pt(a)}分`}));
+            d.reasons=b.arms.length===1?['只有这一种合法出法']:[`按公开信息推演${b.worlds}种可能牌局`,`这手打到底，闲家平均约${pt(d.a)}分（${pidx%2===this.dealer%2?'我方坐庄，越低越好':'我方抓分，越高越好'}）`]
+                .concat(second?[`次选 ${this.describeCards(second.cards)}：闲家平均约${pt(second)}分`]:[]);
+            if(d.a.why&&d.a.why.length)d.reasons.push('牌理：'+d.a.why.join('；'));
+            return d;
+        } catch(e) {console.warn('V13 推演异常，改用原有打法',e);return this.choosePhase3Move(pidx);}
     }
 
     choosePhase3Move(pidx) {
@@ -3964,15 +4590,17 @@ class TractorEngine {
 
             // Phase 3 Core：统一决策入口。成功返回后立即执行，不再继续穿过旧优先级/多重门禁。
             if (this.aiSettings && this.aiSettings.phase3Core) {
-                let p3 = this.choosePhase3Move(pidx);
+                const thinkStart=Date.now();
+                let p3 = await this.v13ChooseAsync(pidx);
+                if(epoch!==this.dealEpoch||this.phase!=='PLAYING'||this.turn!==scheduledSeat)return;
                 if (p3 && p3.cards && p3.cards.length) {
                     this.logAiDecision(pidx, p3.kind || 'Phase3 Core', p3.cards, {
                         score:p3.score,
                         reasons:p3.reasons||[],
                         top:p3.top||[],
-                        publicSummary:'V5：按逐人逐门出牌、断门、对子/连对缺失及余牌上下界推理；无保护分牌禁出，完整姊妹对优先。'
+                        publicSummary:'V13：只用公开信息推演许多种可能牌局，选平均结果对本方最好的出法。'
                     });
-                    await new Promise(r => setTimeout(r, 650));
+                    await new Promise(r => setTimeout(r, Math.max(120,650-(Date.now()-thinkStart))));
                     if(epoch!==this.dealEpoch||this.phase!=='PLAYING'||this.turn!==scheduledSeat)return;
                     this.executePlay(pidx, p3.cards);
                     return;
@@ -5071,8 +5699,8 @@ class TractorEngine {
 
         if (this.score < 80) {
             let jump = 1;
-            if (this.score === 0) { jump = 3; msg += "🛡️ 闲家大光 (0分)，庄家连跳两级 (+3)！\n"; }
-            else if (this.score < 40) { jump = 2; msg += "🛡️ 闲家小光 (<40分)，庄家跳一级 (+2)！\n"; }
+            if (this.score === 0) { jump = 3; msg += "🛡️ 闲家大光 (0分)，庄家升三级 (+3)！\n"; }
+            else if (this.score < 40) { jump = 2; msg += "🛡️ 闲家小光 (<40分)，庄家升两级 (+2)！\n"; }
             else { msg += "🛡️ 庄家成功保级 (+1)！\n"; }
             
             this.teamRanks[dTeam] += jump;
