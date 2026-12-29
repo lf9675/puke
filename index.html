@@ -7,7 +7,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="80分">
-    <title>80分升级 - V18</title>
+    <title>80分升级 - V19</title>
     <style>
         :root { --bg: #0d3b1b; --gold: #f39c12; --panel: rgba(0, 0, 0, 0.8); }
         body, html { margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: var(--bg); font-family: "Microsoft YaHei", sans-serif; color: white; }
@@ -113,7 +113,7 @@
         #hand-scroll-hint[hidden] {display:none;}
         @media (hover:none) {#hand-container .card:hover {transform:none;}}
 
-        /* ===== V18：手机版面。只在手机大小的屏幕生效（html 带 phone 标记），电脑和平板不变 ===== */
+        /* ===== V19：手机版面。只在手机大小的屏幕生效（html 带 phone 标记），电脑和平板不变 ===== */
         html.phone, html.phone body {height:100dvh;overscroll-behavior:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;}
         .phone #table {position:fixed;inset:0;width:auto;height:auto;display:block;}
         .phone #ui-layer {
@@ -165,6 +165,14 @@
         .phone #review-panel {width:94vw;max-height:88dvh;box-sizing:border-box;padding:14px;}
         .phone #review-panel select,.phone #review-panel textarea {font-size:16px;}
 
+        #phone-tools {display:none;}
+        .phone body[data-phase=READY] #phone-tools {display:flex;position:fixed;z-index:60;left:50%;top:46%;transform:translate(-50%,-50%);gap:10px;}
+        #phone-tools button {height:48px;padding:0 18px;font-size:16px;white-space:nowrap;border-radius:24px;}
+        #phone-tools button[hidden] {display:none;}
+        #install-help {display:none;position:fixed;inset:0;z-index:9000;background:#000b;align-items:center;justify-content:center;}
+        #install-help.open {display:flex;}
+        #install-help>div {background:#132a33;color:#fff;border-radius:14px;padding:18px;width:min(86vw,420px);max-height:84dvh;overflow:auto;box-sizing:border-box;font-size:17px;line-height:1.6;white-space:pre-line;}
+        #install-help button {display:block;margin:14px auto 0;height:44px;padding:0 28px;font-size:16px;}
         .phone .fx-text {font-size:min(30px,8vw);width:92vw;line-height:1.3;text-shadow:0 2px 8px #000,0 0 14px #000;}
         .phone .fx-ko {font-size:min(40px,11vw);}
         .phone #bottom-reveal {width:94vw;top:50%;transform:translate(-50%,-60%);padding:12px;}
@@ -220,6 +228,8 @@
     <div id="hand-scroll-hint" hidden>左右滑动查看手牌</div>
 </div>
 
+<div id="phone-tools"><button id="btn-install" onclick="phoneInstall()">安装到桌面</button><button id="btn-full" onclick="phoneFull()">全屏玩</button></div>
+<div id="install-help"><div><span id="install-text"></span><button onclick="document.getElementById('install-help').classList.remove('open')">知道了</button></div></div>
 <div id="controls">
     <button id="btn-call" onclick="game.playerCallTrump()">抢亮主</button>
     <button id="btn-overturn" onclick="game.playerOverturnTrump()">反主牌</button>
@@ -229,7 +239,7 @@
 
 <button id="review-open" onclick="game.recorder.open()">📝 复盘／标记问题</button>
 <section id="review-panel" hidden role="dialog" aria-label="复盘与问题记录">
-    <div style="display:flex;align-items:center;justify-content:space-between"><b>复盘与问题记录 · V18</b><button onclick="game.recorder.close()" aria-label="关闭复盘面板">关闭</button></div>
+    <div style="display:flex;align-items:center;justify-content:space-between"><b>复盘与问题记录 · V19</b><button onclick="game.recorder.close()" aria-label="关闭复盘面板">关闭</button></div>
     <div id="review-status"></div>
     <div>游戏自动记下每一手牌。疑似失误先留待复核，不会自动修改策略。记录留在当前浏览器，不会自动上传。</div>
     <label for="review-round">选择已保留的牌局</label>
@@ -381,7 +391,7 @@ class GameRecorder {
         const g=this.game;
         if(g.phase!=='PLAYING') return null;
         let id;do {id=`${Date.now().toString(36)}-${++this.idCounter}`;}while(this.db.rounds.some(r=>r.id===id));
-        this.active={id,engineVersion:'V18',startedAt:new Date().toISOString(),status:'playing',
+        this.active={id,engineVersion:'V19',startedAt:new Date().toISOString(),status:'playing',
             rules:{trumpSuit:g.trumpSuit,currentRank:g.currentRank,dealer:g.dealer,teamRanks:[...g.teamRanks],
                 aiSettings:this.clone(g.aiSettings),target:80,bottomRule:'单张2倍，对子4倍，连对4的对数次方（沿用本游戏）'},
             initialHands:g.hands.map(h=>this.cards(h)),bottom:this.cards(g.bottomCards),buryReasons:g.dealer===0?null:(g.lastBuryReasons||null),
@@ -508,7 +518,7 @@ class GameRecorder {
             for(const e of r.events) if(e.seat!==0) {e.decision=null;delete e.requestedIds;}
             for(const i of r.issues) {delete i.alternativeIds;}
         }
-        return {schema:'sichuan80-review',schemaVersion:1,engineVersion:'V18',exportedAt:new Date().toISOString(),
+        return {schema:'sichuan80-review',schemaVersion:1,engineVersion:'V19',exportedAt:new Date().toISOString(),
             notes:['疑似失误与人工标记都需要复核，不等于最佳策略结论。','已结束/已中断牌局含全部初始牌与出牌过程，供离线复现；出牌AI不读取这些记录。','进行中的牌局隐藏其他三家的初始牌、未知底牌及机器人未出候选。'],
             retention:{maxRounds:20,pruned:this.db.pruned||0},rounds};
     }
@@ -3047,7 +3057,7 @@ class TractorEngine {
         choices.sort((a,b)=>(a.sim.secure?0:1)-(b.sim.secure?0:1) || a.sim.risk-b.sim.risk || a.cost-b.cost);
         const b=choices[0];
         if(!b) return null;
-        return {cards:b.cards,kind:'V18 对家分牌护航',score:100*(1-b.sim.risk)-b.cost,
+        return {cards:b.cards,kind:'V19 对家分牌护航',score:100*(1-b.sim.risk)-b.cost,
             reasons:[`我方暂时领先，但桌面${ctx.tablePoints}分仍可能被后手抢走`,b.sim.secure?'以最低代价封住后手':'降低后手压过或反毙风险，不把未知断门当作安全']};
     }
 
@@ -3068,7 +3078,7 @@ class TractorEngine {
         const breaks=this.getPairs(this.hands[pidx].filter(c=>c.isTrump)).some(p=>p.filter(c=>b.cards.includes(c)).length===1);
         const expensive=breaks || b.cards.some(c=>c.rankIdx>=13);
         if(!last && table===0 && expensive && !followup && candidates.some(x=>this.phase3SimulateCandidate(pidx,x.cards).winner!==pidx)) return null;
-        return {cards:b.cards,kind:'V18 断门毙牌抢权',score:b.value,
+        return {cards:b.cards,kind:'V19 断门毙牌抢权',score:b.value,
             reasons:[last?'最后一墩，优先保底或抠底':'敌方领先且我已断门，优先毙回牌权',b.sim.secure?'最低充分主牌可封口':'兼顾反毙风险、分数与主牌成本']};
     }
 
@@ -3159,7 +3169,7 @@ class TractorEngine {
         }
         let scored=candidates.map(x=>({...x,...this.phase3ScoreFollowCandidate(pidx,x.cards)})).sort((a,b)=>b.score-a.score);
         let best=scored[0];
-        return {cards:best.cards,kind:'V18 合法跟牌与牌权风险评估',score:best.score,reasons:best.reasons,
+        return {cards:best.cards,kind:'V19 合法跟牌与牌权风险评估',score:best.score,reasons:best.reasons,
             top:scored.slice(0,5).map(x=>({cards:x.cards,score:x.score,tag:x.tag}))};
     }
 
@@ -3362,7 +3372,7 @@ class TractorEngine {
             if(avoidedPoints) best.reasons.push('已排除无保护分牌：外面的大牌/匹配主牌未排除时不主动送分');
             if(!protectedPool.length) best.reasons.push('仅余风险分牌可出，按损失与牌权选择，无法保证保住全部分');
         }
-        return best?{cards:best.cards,kind:'V18 首发：副牌窗口、结构保留与断门推理',score:best.score,reasons:best.reasons,
+        return best?{cards:best.cards,kind:'V19 首发：副牌窗口、结构保留与断门推理',score:best.score,reasons:best.reasons,
             top:scored.slice(0,5).map(x=>({cards:x.cards,score:x.score,tag:x.tag}))}:null;
     }
 
@@ -3526,7 +3536,7 @@ class TractorEngine {
             const d=this.v13Finish(b,pidx);if(!d)return this.choosePhase3Move(pidx);
             const rank=b.arms.filter(a=>a.n).sort((x,y)=>(y.sum/y.n+(y.bonus||0))-(x.sum/x.n+(x.bonus||0)));
             const pt=a=>Math.round(a.pts/a.n),second=rank.find(a=>a!==d.a&&a.n===d.a.n);
-            d.kind='V18 推演选牌';d.top=rank.slice(0,5).map(a=>({cards:a.cards,score:a.sum/a.n,tag:`推演${a.n}局，闲家约${pt(a)}分`}));
+            d.kind='V19 推演选牌';d.top=rank.slice(0,5).map(a=>({cards:a.cards,score:a.sum/a.n,tag:`推演${a.n}局，闲家约${pt(a)}分`}));
             d.reasons=b.arms.length===1?['只有这一种合法出法']:[`按公开信息推演${b.worlds}种可能牌局`,`这手打到底，闲家平均约${pt(d.a)}分（${pidx%2===this.dealer%2?'我方坐庄，越低越好':'我方抓分，越高越好'}）`]
                 .concat(second?[`次选 ${this.describeCards(second.cards)}：闲家平均约${pt(second)}分`]:[]);
             if(d.a.why&&d.a.why.length)d.reasons.push('牌理：'+d.a.why.join('；'));
@@ -5877,7 +5887,7 @@ class TractorEngine {
         this.updateHandScrollHint();
     }
 
-    // ---------- V18：手机版面 ----------
+    // ---------- V19：手机版面 ----------
     setupPhone() {
         const q=window.matchMedia('(max-width:700px), (max-height:500px) and (pointer:coarse)');let was=null,size='';
         const apply=()=>{
@@ -6027,6 +6037,31 @@ class TractorEngine {
 }
 
 let game;
+// ---------- V19：游戏里直接安装、全屏 ----------
+let installPrompt=null;
+const $id=i=>document.getElementById(i);
+function installedApp() {return navigator.standalone===true||['fullscreen','standalone'].some(m=>matchMedia('(display-mode:'+m+')').matches)&&!document.fullscreenElement;}
+function phoneTools() {
+    const app=installedApp();
+    $id('btn-install').hidden=app||!location.protocol.startsWith('http');
+    $id('btn-full').hidden=app||!!document.fullscreenElement||!document.documentElement.requestFullscreen;
+}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
+window.addEventListener('appinstalled',()=>{installPrompt=null;$id('btn-install').hidden=true;});
+document.addEventListener('fullscreenchange',phoneTools);
+function installHelp() {
+    const u=navigator.userAgent;
+    if(/MicroMessenger|QQ\/|WhatsApp|FBAN|FBAV|Instagram|Line\/|; wv\)/i.test(u))return '你现在是在聊天软件里打开的，这里不能安装。\n\n请点右上角的菜单，选“在浏览器中打开”，再选 Chrome。';
+    if(/iPhone|iPad|Macintosh/.test(u)&&navigator.maxTouchPoints>1)return '苹果手机／iPad：\n1. 用 Safari 打开本页\n2. 点“分享”按钮（方框加向上箭头）\n3. 选“添加到主屏幕”';
+    if(/MiuiBrowser|XiaoMi/i.test(u))return '你现在用的是小米自带浏览器，不是 Chrome。\n\n请把网址复制到 Chrome（红黄绿蓝圆形图标）里打开，再点一次“安装到桌面”。';
+    if(!/Chrome\//.test(u)||/EdgA|OPR|SamsungBrowser|HuaweiBrowser|UCBrowser/i.test(u))return '你现在用的不是 Chrome。\n\n请把网址复制到 Chrome 里打开，再点一次“安装到桌面”。';
+    return 'Chrome 暂时没有弹出安装窗口。请按顺序检查：\n1. 桌面上是不是已经有“80分”图标\n2. 是不是无痕模式（深色页面），如果是，请换普通页面\n3. 刷新本页，等 30 秒，再点一次“安装到桌面”\n4. 还不行，就点右上角 ⋮，把菜单往上滑到底，找“添加到主屏幕”或“安装并创建快捷方式”\n\n装不上也没关系，点“全屏玩”，效果差不多。';
+}
+async function phoneInstall() {
+    if(installPrompt) {const p=installPrompt;installPrompt=null;await p.prompt();return;}
+    $id('install-text').textContent=installHelp();$id('install-help').classList.add('open');
+}
+function phoneFull() {document.documentElement.requestFullscreen({navigationUI:'hide'}).catch(()=>{});}
 // 放在网站上时，可“添加到主屏幕”全屏玩，没网也能打开；双击本地文件时不启用
 if(window.isSecureContext&&location.protocol.startsWith('http')) {
     for(const [rel,href] of [['manifest','manifest.json'],['apple-touch-icon','icon-192.png'],['icon','icon-192.png']]) {
@@ -6034,7 +6069,7 @@ if(window.isSecureContext&&location.protocol.startsWith('http')) {
     }
     if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
-window.onload = () => { game = new TractorEngine(); game.setupHandViewport(); game.setupPhone(); game.updateUI(); game.recorder.renderStatus(); };
+window.onload = () => { game = new TractorEngine(); game.setupHandViewport(); game.setupPhone(); phoneTools(); game.updateUI(); game.recorder.renderStatus(); };
 window.addEventListener('pagehide',()=>{if(game) game.recorder.safe(()=>game.recorder.persist());});
 document.addEventListener('visibilitychange',()=>{if(document.hidden && game) game.recorder.safe(()=>game.recorder.persist());});
 </script>
