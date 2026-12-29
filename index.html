@@ -3,7 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>80分升级 - V17 · 原版布局 · 推演机器人版</title>
+    <meta name="theme-color" content="#0d3b1b">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="80分">
+    <title>80分升级 - V18</title>
     <style>
         :root { --bg: #0d3b1b; --gold: #f39c12; --panel: rgba(0, 0, 0, 0.8); }
         body, html { margin: 0; padding: 0; width: 100vw; height: 100vh; overflow: hidden; background: var(--bg); font-family: "Microsoft YaHei", sans-serif; color: white; }
@@ -108,6 +112,82 @@
         }
         #hand-scroll-hint[hidden] {display:none;}
         @media (hover:none) {#hand-container .card:hover {transform:none;}}
+
+        /* ===== V18：手机版面。只在手机大小的屏幕生效（html 带 phone 标记），电脑和平板不变 ===== */
+        html.phone, html.phone body {height:100dvh;overscroll-behavior:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;}
+        .phone #table {position:fixed;inset:0;width:auto;height:auto;display:block;}
+        .phone #ui-layer {
+            top:0;left:0;right:0;min-width:0;border-radius:0;border-width:0 0 1px;box-shadow:none;backdrop-filter:none;
+            padding:calc(4px + env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) 4px max(6px,env(safe-area-inset-left));
+            display:grid;grid-template-columns:repeat(4,1fr);gap:2px 6px;
+        }
+        .phone #ui-layer hr {display:none;}
+        .phone .info-item {margin:0;font-size:11px;line-height:1.35;flex-direction:column;align-items:center;justify-content:flex-start;min-width:0;}
+        .phone .info-item > span:first-child {opacity:.75;}
+        .phone .info-item > span:last-child {font-size:14px !important;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+        .phone .info-item:nth-of-type(3) {order:-3;grid-column:span 2;}
+        .phone .info-item:nth-of-type(4) {order:-2;}
+        .phone .info-item:nth-of-type(5) {order:-1;}
+        .phone .info-item:nth-of-type(8) {grid-column:1/-1;flex-direction:row;justify-content:center;gap:6px;}
+
+        .phone .slot {width:auto;height:auto;transform:none;flex-direction:row;gap:0;border:0;background:none;box-sizing:border-box;padding:18px 0 0;min-height:76px;transition:none;}
+        .phone .slot::before {content:attr(data-seat);position:absolute;top:0;left:50%;transform:translateX(-50%);font-size:12px;line-height:16px;white-space:nowrap;opacity:.8;}
+        .phone .slot.active {background:none;}
+        .phone .slot.active::before {content:'▶ ' attr(data-seat);color:#ffd166;font-weight:bold;opacity:1;}
+        .phone .slot .card {width:40px !important;height:56px !important;box-sizing:border-box;padding:3px;border-radius:5px;pointer-events:none;}
+        .phone .slot .card span:first-child {font-size:13px !important;line-height:15px;}
+        .phone .slot .card span:last-child {font-size:18px !important;line-height:20px;font-weight:bold;}
+
+        .phone #hand-area {left:0;right:0;bottom:env(safe-area-inset-bottom);height:var(--handH,190px);}
+        .phone #hand-viewport {overflow:hidden;touch-action:manipulation;}
+        .phone #hand-container {display:block;padding:0;width:100%;height:100%;min-width:0;}
+        .phone #hand-container::before,.phone #hand-container::after {display:none;}
+        .phone #hand-container .card {
+            position:absolute;margin:0 !important;box-sizing:border-box;width:var(--cw);height:var(--ch);padding:3px 0 0 4px;
+            border-radius:6px;box-shadow:-1px 0 4px #0007;touch-action:manipulation;
+        }
+        .phone #hand-container .card span:first-child {font-size:15px !important;line-height:17px;}
+        .phone #hand-container .card span:last-child {font-size:19px !important;line-height:21px;margin-top:0 !important;font-weight:bold;letter-spacing:-1px;}
+        /* 选中的牌变橙色；竖屏多排时只微微抬起，不挡上一排的点数 */
+        .phone #hand-container .card.selected {transform:translateY(-3px) !important;background:#ffc94d;z-index:auto;border:1px solid #8a4b00;outline:none;box-shadow:-1px 0 4px #0007;}
+        .phone #hand-container .card.is-trump {border-top:4px solid var(--gold);padding-top:0;}
+        .phone #hand-container .card.is-trump::after {display:none;}
+        .phone #hand-scroll-hint {display:none;}
+
+        .phone #controls {left:84px;right:8px;bottom:calc(var(--handH,190px) + 4px + env(safe-area-inset-bottom));flex-direction:row;justify-content:flex-end;gap:8px;}
+        .phone #controls button {flex:1 1 0;min-width:0;height:44px;padding:0 6px;font-size:16px;letter-spacing:0;white-space:nowrap;box-shadow:0 3px 0 #0005;}
+        .phone body:not([data-phase=DEALING]) #btn-call,.phone body:not([data-phase=DEALING]) #btn-overturn {display:none;}
+        .phone body[data-phase=DEALING] #controls button {font-size:14px;}
+        .phone body[data-phase=DEALING] #btn-play {flex-grow:1.35;}
+        .phone #btn-overturn:disabled {background:#555;}
+        .phone #review-open {overflow:hidden;white-space:nowrap;color:transparent;left:8px;bottom:calc(var(--handH,190px) + 4px + env(safe-area-inset-bottom));width:68px;height:44px;padding:0;font-size:0;box-shadow:0 3px 0 #0005;}
+        .phone #review-open::before {content:'复盘';font-size:15px;color:#fff;position:absolute;inset:0;display:flex;align-items:center;justify-content:center;}
+        .phone #review-panel {width:94vw;max-height:88dvh;box-sizing:border-box;padding:14px;}
+        .phone #review-panel select,.phone #review-panel textarea {font-size:16px;}
+
+        .phone .fx-text {font-size:min(30px,8vw);width:92vw;line-height:1.3;text-shadow:0 2px 8px #000,0 0 14px #000;}
+        .phone .fx-ko {font-size:min(40px,11vw);}
+        .phone #bottom-reveal {width:94vw;top:50%;transform:translate(-50%,-60%);padding:12px;}
+/* 四家的牌在桌上已看得清楚，不再用文字框盖住 */
+        .phone #trick-readback {display:none;}
+        .phone .slot.won::before {content:'★ ' attr(data-seat) ' 本墩最大';color:#ffd166;font-weight:bold;opacity:1;}
+        .phone .slot.won .card {box-shadow:0 0 0 2px var(--gold);}
+        .phone.tall .slot .card {width:48px !important;height:68px !important;}
+        .phone.tall .slot .card span:last-child {font-size:21px !important;line-height:24px;}
+        .phone.tall #hand-container .card span:first-child {font-size:17px !important;line-height:20px;}
+        .phone.tall #hand-container .card span:last-child {font-size:21px !important;line-height:24px;}
+
+        .phone.land #ui-layer {display:flex;justify-content:space-between;gap:4px 10px;}
+        .phone.land .info-item {flex-direction:row !important;gap:4px;align-items:center;flex:0 1 auto;}
+        .phone.land .info-item > span:first-child {white-space:nowrap;}
+        .phone.land #hand-container .card.selected {transform:translateY(-12px) !important;}
+        .phone.land .info-item:nth-of-type(5) {display:none;}
+        .phone.land .info-item:not(:nth-of-type(3)) {flex:none;}
+        .phone.land .slot {min-height:62px;padding-top:15px;}
+        .phone.land .slot .card {width:36px !important;height:48px !important;}
+        .phone.land #controls {left:auto;width:112px;flex-direction:column;gap:8px;}
+        .phone.land #controls button {flex:none;height:40px;}
+        .phone.land #review-open {height:36px;}
     </style>
 </head>
 <body>
@@ -149,7 +229,7 @@
 
 <button id="review-open" onclick="game.recorder.open()">📝 复盘／标记问题</button>
 <section id="review-panel" hidden role="dialog" aria-label="复盘与问题记录">
-    <div style="display:flex;align-items:center;justify-content:space-between"><b>复盘与问题记录 · V17</b><button onclick="game.recorder.close()" aria-label="关闭复盘面板">关闭</button></div>
+    <div style="display:flex;align-items:center;justify-content:space-between"><b>复盘与问题记录 · V18</b><button onclick="game.recorder.close()" aria-label="关闭复盘面板">关闭</button></div>
     <div id="review-status"></div>
     <div>游戏自动记下每一手牌。疑似失误先留待复核，不会自动修改策略。记录留在当前浏览器，不会自动上传。</div>
     <label for="review-round">选择已保留的牌局</label>
@@ -301,7 +381,7 @@ class GameRecorder {
         const g=this.game;
         if(g.phase!=='PLAYING') return null;
         let id;do {id=`${Date.now().toString(36)}-${++this.idCounter}`;}while(this.db.rounds.some(r=>r.id===id));
-        this.active={id,engineVersion:'V17',startedAt:new Date().toISOString(),status:'playing',
+        this.active={id,engineVersion:'V18',startedAt:new Date().toISOString(),status:'playing',
             rules:{trumpSuit:g.trumpSuit,currentRank:g.currentRank,dealer:g.dealer,teamRanks:[...g.teamRanks],
                 aiSettings:this.clone(g.aiSettings),target:80,bottomRule:'单张2倍，对子4倍，连对4的对数次方（沿用本游戏）'},
             initialHands:g.hands.map(h=>this.cards(h)),bottom:this.cards(g.bottomCards),buryReasons:g.dealer===0?null:(g.lastBuryReasons||null),
@@ -428,7 +508,7 @@ class GameRecorder {
             for(const e of r.events) if(e.seat!==0) {e.decision=null;delete e.requestedIds;}
             for(const i of r.issues) {delete i.alternativeIds;}
         }
-        return {schema:'sichuan80-review',schemaVersion:1,engineVersion:'V17',exportedAt:new Date().toISOString(),
+        return {schema:'sichuan80-review',schemaVersion:1,engineVersion:'V18',exportedAt:new Date().toISOString(),
             notes:['疑似失误与人工标记都需要复核，不等于最佳策略结论。','已结束/已中断牌局含全部初始牌与出牌过程，供离线复现；出牌AI不读取这些记录。','进行中的牌局隐藏其他三家的初始牌、未知底牌及机器人未出候选。'],
             retention:{maxRounds:20,pruned:this.db.pruned||0},rounds};
     }
@@ -2967,7 +3047,7 @@ class TractorEngine {
         choices.sort((a,b)=>(a.sim.secure?0:1)-(b.sim.secure?0:1) || a.sim.risk-b.sim.risk || a.cost-b.cost);
         const b=choices[0];
         if(!b) return null;
-        return {cards:b.cards,kind:'V17 对家分牌护航',score:100*(1-b.sim.risk)-b.cost,
+        return {cards:b.cards,kind:'V18 对家分牌护航',score:100*(1-b.sim.risk)-b.cost,
             reasons:[`我方暂时领先，但桌面${ctx.tablePoints}分仍可能被后手抢走`,b.sim.secure?'以最低代价封住后手':'降低后手压过或反毙风险，不把未知断门当作安全']};
     }
 
@@ -2988,7 +3068,7 @@ class TractorEngine {
         const breaks=this.getPairs(this.hands[pidx].filter(c=>c.isTrump)).some(p=>p.filter(c=>b.cards.includes(c)).length===1);
         const expensive=breaks || b.cards.some(c=>c.rankIdx>=13);
         if(!last && table===0 && expensive && !followup && candidates.some(x=>this.phase3SimulateCandidate(pidx,x.cards).winner!==pidx)) return null;
-        return {cards:b.cards,kind:'V17 断门毙牌抢权',score:b.value,
+        return {cards:b.cards,kind:'V18 断门毙牌抢权',score:b.value,
             reasons:[last?'最后一墩，优先保底或抠底':'敌方领先且我已断门，优先毙回牌权',b.sim.secure?'最低充分主牌可封口':'兼顾反毙风险、分数与主牌成本']};
     }
 
@@ -3079,7 +3159,7 @@ class TractorEngine {
         }
         let scored=candidates.map(x=>({...x,...this.phase3ScoreFollowCandidate(pidx,x.cards)})).sort((a,b)=>b.score-a.score);
         let best=scored[0];
-        return {cards:best.cards,kind:'V17 合法跟牌与牌权风险评估',score:best.score,reasons:best.reasons,
+        return {cards:best.cards,kind:'V18 合法跟牌与牌权风险评估',score:best.score,reasons:best.reasons,
             top:scored.slice(0,5).map(x=>({cards:x.cards,score:x.score,tag:x.tag}))};
     }
 
@@ -3282,7 +3362,7 @@ class TractorEngine {
             if(avoidedPoints) best.reasons.push('已排除无保护分牌：外面的大牌/匹配主牌未排除时不主动送分');
             if(!protectedPool.length) best.reasons.push('仅余风险分牌可出，按损失与牌权选择，无法保证保住全部分');
         }
-        return best?{cards:best.cards,kind:'V17 首发：副牌窗口、结构保留与断门推理',score:best.score,reasons:best.reasons,
+        return best?{cards:best.cards,kind:'V18 首发：副牌窗口、结构保留与断门推理',score:best.score,reasons:best.reasons,
             top:scored.slice(0,5).map(x=>({cards:x.cards,score:x.score,tag:x.tag}))}:null;
     }
 
@@ -3446,7 +3526,7 @@ class TractorEngine {
             const d=this.v13Finish(b,pidx);if(!d)return this.choosePhase3Move(pidx);
             const rank=b.arms.filter(a=>a.n).sort((x,y)=>(y.sum/y.n+(y.bonus||0))-(x.sum/x.n+(x.bonus||0)));
             const pt=a=>Math.round(a.pts/a.n),second=rank.find(a=>a!==d.a&&a.n===d.a.n);
-            d.kind='V17 推演选牌';d.top=rank.slice(0,5).map(a=>({cards:a.cards,score:a.sum/a.n,tag:`推演${a.n}局，闲家约${pt(a)}分`}));
+            d.kind='V18 推演选牌';d.top=rank.slice(0,5).map(a=>({cards:a.cards,score:a.sum/a.n,tag:`推演${a.n}局，闲家约${pt(a)}分`}));
             d.reasons=b.arms.length===1?['只有这一种合法出法']:[`按公开信息推演${b.worlds}种可能牌局`,`这手打到底，闲家平均约${pt(d.a)}分（${pidx%2===this.dealer%2?'我方坐庄，越低越好':'我方抓分，越高越好'}）`]
                 .concat(second?[`次选 ${this.describeCards(second.cards)}：闲家平均约${pt(second)}分`]:[]);
             if(d.a.why&&d.a.why.length)d.reasons.push('牌理：'+d.a.why.join('；'));
@@ -5793,9 +5873,63 @@ class TractorEngine {
             c.appendChild(div);
         });
         viewport.scrollLeft=previousScroll;
+        this.layoutPhoneHand();
         this.updateHandScrollHint();
     }
 
+    // ---------- V18：手机版面 ----------
+    setupPhone() {
+        const q=window.matchMedia('(max-width:700px), (max-height:500px) and (pointer:coarse)');let was=null,size='';
+        const apply=()=>{
+            const on=q.matches,now=innerWidth+'x'+innerHeight+on;if(now===size)return;size=now;
+            document.documentElement.classList.toggle('phone',on);
+            document.documentElement.classList.toggle('land',on&&innerWidth>innerHeight);
+            if(on||was){this.renderHand(false);this.renderTable();}
+            was=on;
+        };
+        window.addEventListener('resize',apply,{passive:true});apply();
+    }
+    // 手牌自动铺满屏幕宽度，不必滑动：竖屏分两三排，横屏一排
+    layoutPhoneHand() {
+        const root=document.documentElement;if(!root.classList.contains('phone'))return;
+        const box=document.getElementById('hand-container'),cards=[...box.children],n=cards.length,land=root.classList.contains('land');
+        const W=box.clientWidth||innerWidth,pad=6,lift=14;
+        const per=land?Math.max(26,n):n<=26?13:11,rows=Math.max(1,Math.ceil(n/per)),tall=!land&&innerHeight>=690,cw=land?46:tall?56:50,ch=land?62:tall?84:72,rowH=tall?52:44;
+        root.classList.toggle('tall',tall);
+        const base=land?1:Math.max(2,rows),H=lift+ch+(base-1)*rowH+8,off=(base-rows)*rowH; // 高度固定，按钮不会跳来跳去
+        root.style.setProperty('--cw',cw+'px');root.style.setProperty('--ch',ch+'px');root.style.setProperty('--handH',H+'px');
+        let k=0;
+        for(let r=0;r<rows;r++) {
+            const m=Math.floor(n/rows)+(r<n%rows?1:0),row=cards.slice(k,k+m);k+=m;
+            const cut=i=>{const a=row[i-1].cardData,b=row[i].cardData;return a.isTrump!==b.isTrump||(!b.isTrump&&a.suit!==b.suit);};
+            let gaps=0;for(let i=1;i<m;i++)if(cut(i))gaps++;
+            const gap=5,step=m>1?Math.min(cw+2,(W-pad*2-cw-gaps*gap)/(m-1)):0;
+            let x=(W-(step*(m-1)+cw+gaps*gap))/2;
+            row.forEach((el,i)=>{if(i)x+=step+(cut(i)?gap:0);el.style.left=x+'px';el.style.top=(lift+off+r*rowH)+'px';});
+        }
+        this.layoutPhoneTable();
+    }
+    layoutPhoneTable() {
+        const root=document.documentElement,slots=[0,1,2,3].map(i=>document.getElementById('slot-'+i));
+        if(!root.classList.contains('phone')) {for(const s of slots){s.style.cssText='';for(const c of s.children)c.style.marginLeft='';}return;}
+        const land=root.classList.contains('land'),W=innerWidth,top=document.getElementById('ui-layer').offsetHeight+4;
+        root.style.setProperty('--infoH',top+'px');
+        const hand=parseFloat(getComputedStyle(root).getPropertyValue('--handH'))||190;
+        const bottom=innerHeight-hand-(land?2:56),tall=root.classList.contains('tall'),h=land?64:tall?90:78,area=bottom-top,cw=land?36:tall?48:40;
+        // 横屏右侧留给按钮
+        const usable=land?W-128:W,side=land?usable*0.3:usable*0.48,mid=land?usable*0.36:usable*0.94;
+        const boxes=[
+            {l:(usable-mid)/2,w:mid,t:bottom-h},{l:usable-side-4,w:side,t:top+(area-h)/2},
+            {l:(usable-mid)/2,w:mid,t:top},{l:4,w:side,t:top+(area-h)/2}];
+        const full=this.played.every(p=>p.length),win=full?this.getWinner():-1;
+        slots.forEach((s,i)=>{
+            s.classList.toggle('won',i===win);
+            const b=boxes[i],n=s.children.length;
+            s.style.cssText=`left:${b.l}px;width:${b.w}px;top:${b.t}px;right:auto;bottom:auto`;
+            const step=n>1?Math.min(cw+3,(b.w-cw)/(n-1)):0;
+            [...s.children].forEach((c,j)=>c.style.marginLeft=j?(step-cw)+'px':'0');
+        });
+    }
     updateHandScrollHint() {
         const view=document.getElementById('hand-viewport'),hint=document.getElementById('hand-scroll-hint');
         const max=Math.max(0,view.scrollWidth-view.clientWidth);
@@ -5843,8 +5977,8 @@ class TractorEngine {
                 s.appendChild(div);
             });
         }
+        this.layoutPhoneTable();
     }
-
     updateUI() {
         document.getElementById('my-rank-ui').innerText = RANKS[this.teamRanks[0]];
         document.getElementById('enemy-rank-ui').innerText = RANKS[this.teamRanks[1]];
@@ -5893,7 +6027,14 @@ class TractorEngine {
 }
 
 let game;
-window.onload = () => { game = new TractorEngine(); game.setupHandViewport(); game.updateUI(); game.recorder.renderStatus(); };
+// 放在网站上时，可“添加到主屏幕”全屏玩，没网也能打开；双击本地文件时不启用
+if(window.isSecureContext&&location.protocol.startsWith('http')) {
+    for(const [rel,href] of [['manifest','manifest.json'],['apple-touch-icon','icon-192.png'],['icon','icon-192.png']]) {
+        const l=document.createElement('link');l.rel=rel;l.href=href;document.head.appendChild(l);
+    }
+    if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+window.onload = () => { game = new TractorEngine(); game.setupHandViewport(); game.setupPhone(); game.updateUI(); game.recorder.renderStatus(); };
 window.addEventListener('pagehide',()=>{if(game) game.recorder.safe(()=>game.recorder.persist());});
 document.addEventListener('visibilitychange',()=>{if(document.hidden && game) game.recorder.safe(()=>game.recorder.persist());});
 </script>
